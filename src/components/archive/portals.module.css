@@ -1,0 +1,55 @@
+.portals button {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 44px;
+  height: 44px;
+  border: 7px solid rgb(216 207 188 / 58%);
+  border-radius: 50%;
+  opacity: 0;
+  transition:
+    border-color 0.3s,
+    box-shadow 0.9s linear;
+  visibility: hidden;
+}
+
+.portals button::after {
+  position: absolute;
+  inset: 0;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  margin: auto;
+  background: var(--ink-warm);
+  content: '';
+}
+
+.portals button:hover {
+  border-color: #fff;
+  box-shadow: 0 0 0 14px rgb(234 231 223 / 24%);
+}
+
+.portals span {
+  position: absolute;
+  top: calc(100% + 24px);
+  left: 50%;
+  font-family: var(--font-serif);
+  font-size: 15px;
+  font-style: italic;
+  opacity: 0;
+  pointer-events: none;
+  text-shadow: 0 1px 8px #000;
+  transition: opacity 0.3s;
+  translate: -50%;
+  white-space: nowrap;
+}
+
+.portals button:hover span {
+  opacity: 1;
+}
+
+@media (max-width: 700px) {
+  .portals {
+    display: none;
+  }
+}

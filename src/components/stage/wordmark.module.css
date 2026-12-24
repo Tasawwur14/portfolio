@@ -1,0 +1,45 @@
+.wordmark {
+  position: absolute;
+  z-index: 5;
+  right: 1.5%;
+  bottom: 0;
+  left: 1.5%;
+  line-height: 0;
+  pointer-events: none;
+  translate: calc(var(--pointer-x, 0) * 14px) calc(var(--pointer-y, 0) * 8px);
+}
+
+.wordmark svg {
+  display: block;
+  width: 100%;
+  height: auto;
+  fill: currentcolor;
+  overflow: visible;
+}
+
+.serif {
+  font-family: var(--font-wordmark-serif), 'Times New Roman', serif;
+  font-style: italic;
+  font-weight: 400;
+}
+
+.sans {
+  /* Brings its small letters level with the serif's. */
+  font-family: var(--font-wordmark-sans), Arial, sans-serif;
+  font-size: 174px;
+  font-weight: 600;
+}
+
+@media (max-width: 700px) {
+  .wordmark {
+    right: 2%;
+    bottom: 2.5%;
+    left: 2%;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .wordmark {
+    translate: none;
+  }
+}

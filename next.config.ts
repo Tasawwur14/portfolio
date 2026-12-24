@@ -1,0 +1,12 @@
+import type { NextConfig } from 'next';
+
+const nextConfig: NextConfig = {
+  // Plain HTML, CSS and JavaScript in ./out. No server and no login.
+  output: 'export',
+  trailingSlash: true,
+  turbopack: { root: __dirname },
+  // The development badge sits on top of the music button.
+  devIndicators: false,
+};
+
+export default nextConfig;

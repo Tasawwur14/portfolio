@@ -1,0 +1,18 @@
+.cursor {
+  position: absolute;
+  z-index: 5;
+  top: -4px;
+  left: -4px;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--ink-warm);
+  mix-blend-mode: difference;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.35s var(--ease-out);
+}
+
+.cursor[data-visible='true'] {
+  opacity: 0.95;
+}

@@ -1,0 +1,199 @@
+.page {
+  position: relative;
+  min-height: 100dvh;
+}
+
+.backdrop,
+.chrome {
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+}
+
+.chrome {
+  z-index: 4;
+}
+
+/* Text fades out before it reaches the header. */
+.chrome::before {
+  position: absolute;
+  top: 0;
+  right: 0;
+  left: 0;
+  height: 19%;
+  background: linear-gradient(var(--ground) 72%, transparent);
+  content: '';
+}
+
+.chrome a {
+  pointer-events: auto;
+}
+
+.content {
+  position: relative;
+  z-index: 3;
+  width: min(1002px, 70vw);
+  padding: 22.5vh 0 12vh;
+  margin: 0 auto;
+}
+
+.intro {
+  max-width: 490px;
+  margin: 0 auto 88px;
+  font-size: 18px;
+  line-height: 1.2;
+  text-align: center;
+}
+
+.intro h1 {
+  margin: 4px 0 6px;
+  font-size: 28px;
+  font-style: italic;
+  line-height: 1.1;
+}
+
+.skill {
+  --side: flex-end;
+
+  display: grid;
+  align-items: start;
+  gap: 7%;
+  margin-bottom: 120px;
+  grid-template-columns: 51.5% 1fr;
+}
+
+.skill img {
+  display: block;
+  width: 100%;
+  height: auto;
+  background: var(--room);
+}
+
+.skill > div {
+  text-align: right;
+}
+
+.skill:nth-of-type(even) {
+  --side: flex-start;
+
+  grid-template-columns: 1fr 51.5%;
+}
+
+.skill:nth-of-type(even) img {
+  order: 1;
+}
+
+.skill:nth-of-type(even) > div {
+  text-align: left;
+}
+
+.skill h2 {
+  margin-bottom: 6px;
+  font-size: 20px;
+  font-style: italic;
+  line-height: 1.2;
+}
+
+.skill p {
+  font-size: 18px;
+  line-height: 1.32;
+}
+
+.skill p + p {
+  margin-top: 12px;
+}
+
+.skill ul {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: var(--side);
+  gap: 7px;
+  padding: 0;
+  margin: 18px 0 8px;
+  list-style: none;
+}
+
+.skill li {
+  padding: 5px 11px;
+  border: 1px solid var(--line);
+  border-radius: 99px;
+  background: var(--ground);
+  font: 11px var(--font-mono);
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.skill a,
+.end a {
+  display: inline-flex;
+  min-height: var(--control);
+  align-items: center;
+  gap: 8px;
+  font-size: 17px;
+  font-style: italic;
+  font-weight: 700;
+  text-transform: uppercase;
+}
+
+.skill a:hover,
+.end a:hover {
+  color: var(--cream);
+}
+
+.end {
+  display: flex;
+  justify-content: space-between;
+  margin-top: 72px;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .skill a span {
+    transition: translate 0.3s ease-out;
+  }
+
+  .skill a:hover span {
+    translate: 6px;
+  }
+}
+
+@media (max-width: 1000px) {
+  .content {
+    width: 86vw;
+  }
+
+  .chrome > [data-side] {
+    display: none;
+  }
+}
+
+@media (max-width: 700px) {
+  .content {
+    padding-top: 190px;
+  }
+
+  .chrome::before {
+    height: 170px;
+  }
+
+  .intro {
+    margin-bottom: 56px;
+  }
+
+  .skill,
+  .skill:nth-of-type(even) {
+    --side: flex-start;
+
+    gap: 18px;
+    margin-bottom: 72px;
+    grid-template-columns: 1fr;
+  }
+
+  .skill > div,
+  .skill:nth-of-type(even) > div {
+    text-align: left;
+  }
+
+  .skill:nth-of-type(even) img {
+    order: 0;
+  }
+}

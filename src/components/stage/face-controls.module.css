@@ -1,0 +1,160 @@
+.actions {
+  position: absolute;
+  z-index: 5;
+  top: calc(43.5% - 22px);
+  right: 21.8%;
+  left: 21.8%;
+  display: flex;
+  justify-content: space-between;
+  pointer-events: none;
+}
+
+.actions button {
+  --dwell: 0;
+
+  position: relative;
+  min-height: var(--control);
+  padding: 10px 0;
+  font-size: clamp(14px, 1.12vw, 19px);
+  font-style: italic;
+  font-weight: 700;
+  opacity: calc(0.7 + var(--dwell) * 0.3);
+  pointer-events: auto;
+  text-shadow: 0 1px 8px #000;
+  text-transform: uppercase;
+}
+
+.actions button:hover,
+.actions button:focus-visible,
+.actions button[data-active='true'] {
+  opacity: 1;
+  text-shadow: 0 0 20px rgb(255 255 255 / 44%);
+}
+
+.actions i {
+  position: absolute;
+  bottom: 4px;
+  left: 0;
+  width: 100%;
+  height: 2px;
+  background: currentcolor;
+  transform: scaleX(var(--dwell));
+  transform-origin: left;
+}
+
+.actions button:first-child i {
+  transform-origin: right;
+}
+
+.guide {
+  position: absolute;
+  z-index: 6;
+  top: 4.4%;
+  left: 50%;
+  width: min(430px, 90%);
+  padding: 12px 18px 10px;
+  border-top: 1px solid var(--line);
+  background: linear-gradient(rgb(3 3 3 / 90%), rgb(3 3 3 / 64%) 72%, transparent);
+  text-align: center;
+  transform: translateX(-50%);
+}
+
+.heading {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--ink-soft);
+  font: 10px var(--font-mono);
+  letter-spacing: 0.1em;
+}
+
+.heading i {
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: #777;
+}
+
+.heading i[data-on='true'] {
+  background: #fff;
+  box-shadow: 0 0 8px rgb(255 255 255 / 60%);
+}
+
+.heading span {
+  margin-left: auto;
+}
+
+.message {
+  margin-top: 12px;
+  font-size: 15px;
+  line-height: 1.45;
+  animation: arrive 0.45s var(--ease-out);
+}
+
+@keyframes arrive {
+  from {
+    filter: blur(3px);
+    opacity: 0;
+    transform: translateY(7px);
+  }
+}
+
+.options {
+  display: flex;
+  justify-content: center;
+  gap: 24px;
+}
+
+.options button {
+  min-height: var(--control);
+  color: var(--ink-soft);
+  font-size: 13px;
+  text-decoration: underline;
+  text-underline-offset: 5px;
+}
+
+.options button:hover {
+  color: var(--ink);
+}
+
+@media (max-width: 700px) {
+  /* Below the face, where the background is dark, and just above the guide. */
+  .actions {
+    top: auto;
+    right: 7%;
+    bottom: calc(17vw + 5% + 92px);
+    left: 7%;
+  }
+
+  /* The guide is taller while it offers buttons. */
+  .actions:has(+ .guide button) {
+    bottom: calc(17vw + 5% + 170px);
+  }
+
+  /* On short screens the chin reaches this far down, so the words get a dark backing. */
+  .actions button {
+    padding: 10px 12px;
+    border-radius: 22px;
+    margin: 0 -12px;
+    background: rgb(3 3 3 / 78%);
+    font-size: 13px;
+    opacity: 1;
+  }
+
+  .actions i {
+    right: 12px;
+    left: 12px;
+    width: auto;
+  }
+
+  .guide {
+    top: auto;
+    bottom: calc(17vw + 5%);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .message {
+    animation: none;
+  }
+}

@@ -1,0 +1,132 @@
+.frame {
+  flex: 1 1 0;
+  min-width: 0;
+  perspective: 1000px;
+}
+
+.card {
+  --light-x: 50%;
+  --light-y: 20%;
+
+  position: relative;
+  display: block;
+  width: 100%;
+  height: clamp(260px, 32vh, 310px);
+  border: 1px solid rgb(222 230 240 / 44%);
+  border-radius: 15px;
+  background:
+    radial-gradient(circle at var(--light-x) var(--light-y), rgb(255 255 255 / 9%), transparent 65%),
+    linear-gradient(145deg, #15161a, #090a0c 55%, #0d0e11);
+  box-shadow:
+    0 28px 55px rgb(0 0 0 / 60%),
+    inset 0 1px rgb(255 255 255 / 20%);
+  transform-style: preserve-3d;
+  transition: border-color 0.5s;
+}
+
+.card:hover,
+.card:focus-visible {
+  border-color: #fff;
+  background:
+    radial-gradient(circle at var(--light-x) var(--light-y), rgb(255 255 255 / 19%), transparent 65%),
+    linear-gradient(145deg, #15161a, #090a0c 55%, #0d0e11);
+}
+
+.index {
+  position: absolute;
+  top: 20px;
+  right: 21px;
+  left: 21px;
+  display: flex;
+  justify-content: space-between;
+  color: var(--ink-soft);
+  font: 10px var(--font-mono);
+  letter-spacing: 0.08em;
+}
+
+.index svg {
+  width: 15px;
+  height: 15px;
+}
+
+.body {
+  display: flex;
+  height: 100%;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 22px;
+  padding: 42px 14px 56px;
+  transform: translateZ(30px);
+}
+
+.body svg {
+  width: 43px;
+  height: 43px;
+}
+
+.title {
+  font-size: 16px;
+  line-height: 1.35;
+}
+
+.title span {
+  display: block;
+}
+
+.note {
+  position: absolute;
+  right: 12px;
+  bottom: 22px;
+  left: 12px;
+  color: #b9b9bd;
+  font-size: 12px;
+  line-height: 1.45;
+  transform: translateZ(12px);
+}
+
+@media (max-width: 700px) {
+  .card {
+    height: 250px;
+  }
+
+  .index {
+    right: 16px;
+    left: 16px;
+  }
+
+  .body {
+    padding: 40px 10px 58px;
+  }
+
+  .title {
+    font-size: 15px;
+  }
+
+  .title span {
+    display: inline;
+  }
+
+  .note {
+    bottom: 18px;
+  }
+}
+
+@media (max-height: 520px) and (orientation: landscape) {
+  .card {
+    height: 180px;
+  }
+
+  .index {
+    top: 12px;
+  }
+
+  .body {
+    gap: 8px;
+    padding: 28px 12px 35px;
+  }
+
+  .note {
+    bottom: 10px;
+  }
+}
