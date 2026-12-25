@@ -1,151 +1,165 @@
-/** Slow violet fog on all sides. It moves past when the visitor turns. */
-export const fogVertexShader = /* glsl */ `
-varying vec2 vUv;
+/** A dome of slow violet dust around the visitor. It stands still in the room when they turn. */
+export const domeVertexShader = /* glsl */ `
+varying vec3 vDirection;
 void main() {
-  vUv = uv;
-  gl_Position = vec4(position.xy, 1.0, 1.0);
+  vDirection = position;
+  gl_Position = projectionMatrix * vec4(mat3(viewMatrix) * position, 1.0);
 }
 `;
 
-export const fogFragmentShader = /* glsl */ `
+export const domeFragmentShader = /* glsl */ `
 uniform float uTime;
-uniform float uAspect;
-uniform float uGlow;
-uniform float uLookYaw;
-uniform float uLookPitch;
-varying vec2 vUv;
+uniform float uFocus;
+uniform vec3 uFocusDirection;
+uniform vec3 uLook;
+varying vec3 vDirection;
 
-float hash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
-float noise(vec2 p) {
-  vec2 cell = floor(p);
-  vec2 f = fract(p);
+float hash(vec3 p) {
+  p = fract(p * vec3(0.1031, 0.103, 0.0973));
+  p += dot(p, p.yxz + 33.33);
+  return fract((p.x + p.y) * p.z);
+}
+
+/* Smooth noise from -1 to 1. */
+float noise(vec3 p) {
+  vec3 cell = floor(p);
+  vec3 f = fract(p);
   f = f * f * f * (f * (f * 6.0 - 15.0) + 10.0);
-  return mix(mix(hash(cell), hash(cell + vec2(1.0, 0.0)), f.x),
-    mix(hash(cell + vec2(0.0, 1.0)), hash(cell + vec2(1.0, 1.0)), f.x), f.y);
+  vec2 e = vec2(0.0, 1.0);
+  float near = mix(mix(hash(cell), hash(cell + e.yxx), f.x), mix(hash(cell + e.xyx), hash(cell + e.yyx), f.x), f.y);
+  float far = mix(mix(hash(cell + e.xxy), hash(cell + e.yxy), f.x), mix(hash(cell + e.xyy), hash(cell + e.yyy), f.x), f.y);
+  return mix(near, far, f.z) * 2.0 - 1.0;
 }
 
 void main() {
-  vec2 p = (vUv - 0.5) * vec2(uAspect, 1.0);
-  vec2 q = (p + vec2(uLookYaw, uLookPitch) * 1.5) * 1.7 + vec2(uTime * 0.018, -uTime * 0.012);
-  float cloud = noise(q + noise(q * 0.8 + uTime * 0.02) * 0.45) * 0.62 + noise(q * 1.7 - uTime * 0.015) * 0.38;
-  float amount = smoothstep(0.16, 0.92, cloud);
-  /* The sculpture lights the fog around it once it stands. */
-  float halo = exp(-dot(p, p) * 3.2) * uGlow;
-  vec3 colour = mix(vec3(0.004, 0.004, 0.008), vec3(0.078, 0.069, 0.098), amount);
-  colour += vec3(0.052, 0.043, 0.078) * halo * (0.55 + amount * 0.9);
-  colour *= 1.0 - smoothstep(0.36, 0.98, length(p * vec2(1.0, 1.15))) * 0.95;
+  vec3 direction = normalize(vDirection);
+  float cloud = noise(direction * 2.6 + uTime * 0.03) * 0.8 + noise(direction * 5.2 - uTime * 0.045) * 0.4;
+  float dust = pow(clamp(0.5 + 0.5 * cloud, 0.0, 1.0), 1.8);
+
+  vec3 base = mix(vec3(0.012, 0.014, 0.02), vec3(0.045, 0.043, 0.052), (0.5 + 0.5 * direction.y) * 0.35);
+  /* The sculpture in view lights the dust around it. */
+  float lit = pow(max(0.0, dot(direction, uFocusDirection)), 8.0) * uFocus * 0.35;
+  float ahead = max(0.0, dot(direction, uLook));
+  vec3 colour = (base + vec3(0.66, 0.55, 0.88) * lit) * dust * mix(0.85, 1.06, pow(ahead, 1.4));
+  colour = mix(colour, base * 0.6, 0.55 * (1.0 - ahead) * 0.35);
   gl_FragColor = vec4(colour, 1.0);
-  #include <colorspace_fragment>
 }
 `;
 
-/** Particles that gather out of a wide cloud into a sculpture. */
+/**
+ * Particles that gather out of a wide cloud into a sculpture. The cloud never fades away completely, so
+ * the clouds of the sculptures around the visitor fill the room with dust.
+ * aSeed: four random numbers.
+ */
 export const sculptureVertexShader = /* glsl */ `
 uniform float uTime;
 uniform float uForm;
+uniform float uLeave;
+uniform float uWind;
+uniform float uTour;
 uniform float uMotion;
-uniform float uPointSize;
 uniform float uPixelRatio;
 attribute vec4 aSeed;
 varying float vAlpha;
+varying float vSettled;
 varying float vGlow;
+varying float vTour;
 varying vec3 vColour;
 
 const float TAU = 6.2831853;
 
-/* A slow, smooth current. Fed into itself it folds into billows. */
-vec3 flow(vec3 p, float t) {
+/* A slow, smooth current. */
+vec3 flow(vec3 p) {
   return vec3(
-    sin(p.y * 1.9 + t) + sin(p.z * 3.1 - t * 0.7 + 1.3) * 0.5,
-    sin(p.z * 1.7 - t * 0.8 + 2.1) + sin(p.x * 2.9 + t * 0.6) * 0.5,
-    sin(p.x * 2.1 + t * 0.9 + 4.2) + sin(p.y * 3.3 - t * 0.5 + 0.7) * 0.5) / 1.5;
+    sin(p.y * 1.9 + 0.4) + sin(p.z * 3.1 + 1.3) * 0.5,
+    sin(p.z * 1.7 + 2.1) + sin(p.x * 2.9 + 0.2) * 0.5,
+    sin(p.x * 2.1 + 4.2) + sin(p.y * 3.3 + 0.7) * 0.5) / 1.5;
+}
+
+vec3 randomDirection(vec2 seed) {
+  float height = seed.x * 2.0 - 1.0;
+  float angle = seed.y * TAU;
+  return vec3(sqrt(1.0 - height * height) * vec2(cos(angle), sin(angle)), height);
 }
 
 void main() {
+  float seed = aSeed.x;
   /* Each particle sets off at its own moment and slows down as it arrives. */
-  float start = aSeed.x * 0.38;
-  float t = clamp((uForm - start) / 0.62, 0.0, 1.0);
-  t = 1.0 - pow(1.0 - t, 3.0);
-  float loose = 1.0 - t;
-
-  vec3 current = vec3(
-    sin(position.y * 1.7 + uTime * 0.5 + aSeed.y * TAU),
-    cos(position.z * 1.5 + position.x * 1.2 - uTime * 0.4 + aSeed.z * TAU),
-    sin(position.x * 1.9 - uTime * 0.45 + aSeed.w * TAU));
-  vec3 outward = normalize(aSeed.yzw - 0.5 + 0.0001);
-  float reach = 0.5 + 5.0 * aSeed.x * aSeed.x;
-  vec3 place = position * (1.0 + loose * 0.45) + outward * reach * loose;
-  float turn = loose * loose * (0.5 + aSeed.y * 0.9);
-  place.xz = mat2(cos(turn), -sin(turn), sin(turn), cos(turn)) * place.xz;
-  place += current * loose * 0.4;
-
-  /* Most particles keep to the surface. The rest billow off it like smoke, more in some places than others. */
-  vec3 slow = flow(position, uTime * 0.28);
-  vec3 folds = flow(position * 2.1 + slow * 1.3, uTime * 0.22);
-  float puff = smoothstep(-0.35, 0.75, folds.x * 0.55 + slow.y * 0.6);
-  float far = aSeed.w * aSeed.w * aSeed.w;
-  place += folds * 0.035;
-  place += (normal * 0.4 + folds * 0.36 + slow * 0.16) * far * (0.12 + puff);
+  float delay = aSeed.y * 0.6;
+  float t = clamp((uForm - delay) / (1.0 - delay), 0.0, 1.0);
+  float settled = 1.0 - pow(1.0 - t, 3.0);
+  vSettled = settled;
+  vTour = uTour;
 
   vec3 facing = normalize(normalMatrix * normal);
-  float key = max(0.0, dot(facing, normalize(vec3(-0.5, 0.75, 0.8))));
-  float rim = pow(1.0 - abs(facing.z), 2.0);
-  /* Surfaces seen from the side hold more particles per pixel, so each one is dimmer there. */
-  float shaped = (0.32 + key * 1.1 + rim * 0.3) * mix(1.0, 0.45, step(facing.z, 0.0)) * (0.4 + 0.6 * abs(facing.z));
-  float light = mix(0.42, shaped, t * t);
-  vec3 tint = mix(vec3(0.52, 0.4, 0.96), vec3(0.78, 0.7, 1.0), aSeed.z);
-  vColour = mix(tint, vec3(1.0, 0.97, 1.0), smoothstep(0.3, 0.95, light) * (1.0 - far * 0.6));
-  float bright = step(0.985, aSeed.y);
-  vGlow = bright * light;
-  vAlpha = min(1.0, light * mix(0.55, 1.15, aSeed.z)) * mix(1.0, 0.6, loose) * mix(1.0, 0.6, far) * smoothstep(0.0, 0.22, uForm);
+  float edge = smoothstep(0.35, 1.0, 1.0 - abs(facing.z));
+  float runaway = smoothstep(0.94, 1.0, seed) * edge * 1.6;
+  vec3 away = normalize(position + 0.001);
+
+  vec3 scattered = position + normalize(away * 0.6 + randomDirection(aSeed.zw) * 0.4) * 4.2 * (0.55 + 0.6 * fract(seed * 7.31));
+  float phase = seed * TAU * 2.0;
+  scattered += vec3(sin(uTime * 0.32 + phase) * 0.6, sin(uTime * 0.24 + phase * 0.7) * 0.5, cos(uTime * 0.28 + phase * 0.7) * 0.6)
+    * 0.3 * (1.0 + edge) * uMotion;
+
+  /* The finished sculpture breathes. Wind picks a little dust off its outline. */
+  vec3 breath = flow(position * 0.75 + uTime * 0.22 + seed * 3.0) * 0.022 * (1.0 + edge * 0.8);
+  vec3 wind = normalize(vec3(cos(uTime * 0.11), 0.15 + 0.1 * sin(uTime * 0.07), sin(uTime * 0.11)));
+  float puff = 0.55 + 0.45 * sin(uTime * 0.4 + seed * TAU);
+  vec3 blown = (wind * puff + flow(position * 0.35 + uTime * 0.15 + seed * 2.0) * 0.35)
+    * (pow(edge, 1.2) * smoothstep(0.55, 1.0, aSeed.w) + runaway * 1.5) * uWind * 0.2;
+  vec3 creep = away * runaway * 0.06;
+  vec3 shimmer = away * sin(uTime * 1.6 + seed * 20.0) * 0.008 * uTour;
+  vec3 formed = position + (breath + blown + creep + shimmer) * uMotion;
+
+  vec3 place = mix(scattered, formed, settled);
+  /* A sculpture that is left behind bursts outwards. */
+  place += (away + flow(position * 0.9 + seed * 5.0) * 0.4) * uLeave * (0.6 + seed * 2.4) * (0.4 + 0.6 * settled) * 1.4;
+  place += vec3(sin(uTime * 0.55), cos(uTime * 0.68 + 1.5) * 0.9, sin(uTime * 0.47 + 0.7) * 0.6) * 0.06 * uMotion;
 
   vec4 view = modelViewMatrix * vec4(place, 1.0);
   gl_Position = projectionMatrix * view;
-  float near = smoothstep(0.3, 1.4, -view.z);
-  vAlpha *= near;
-  gl_PointSize = clamp(uPointSize * uPixelRatio * mix(0.6, 1.4, aSeed.y) * (1.0 + vGlow * 2.0) * (8.0 / max(0.4, -view.z)), 0.7, 14.0);
+  float depth = -view.z;
+
+  float key = max(0.0, dot(facing, normalize(vec3(-0.5, 0.75, 0.8))));
+  float light = 0.2 + key * 0.95 + pow(1.0 - abs(facing.z), 2.0) * 0.35;
+  float sparkles = smoothstep(0.9, 1.0, seed);
+  vGlow = sparkles * 0.9 + smoothstep(0.7, 1.0, seed) * 0.15 + smoothstep(0.55, 1.0, seed) * uTour * 0.85;
+  vColour = mix(vec3(0.72), vec3(light), settled) * vec3(1.0, 0.96, 0.88);
+
+  /* The back of a sculpture must not show through its front. */
+  float front = mix(0.08, 1.0, smoothstep(-0.15, 0.25, facing.z));
+  float vary = mix(0.3, 0.6, uTour);
+  float chance = fract(sin(seed * 91.234) * 43758.5453);
+  float opacity = 0.05 + 0.95 * min(1.0, uForm + 0.05);
+  float haze = 1.0 - smoothstep(1.5, 12.0, depth);
+  vAlpha = mix(1.0, front, settled) * opacity * haze * clamp(1.0 - vary * 0.5 + chance * vary - 0.15, 0.35, 1.15);
+  /* Dust right in front of the eyes would cover the view. */
+  vAlpha *= smoothstep(0.25, 0.9, depth);
+
+  float twinkle = 1.0 + sparkles * (0.4 + 0.6 * sin(uTime * 2.6 + seed * 40.0)) * settled * 0.5;
+  float size = 1.55 * (0.92 + 0.18 * aSeed.z) * (1.1 - 0.1 * settled) * (1.0 + edge * 0.2) * twinkle * (1.0 + uTour * 0.1 * settled)
+    * uPixelRatio * mix(2.4, 5.5 / max(depth, 1.0), 0.55);
+  gl_PointSize = clamp(size, uPixelRatio, 22.0 * uPixelRatio);
 }
 `;
 
 export const sculptureFragmentShader = /* glsl */ `
 varying float vAlpha;
+varying float vSettled;
 varying float vGlow;
+varying float vTour;
 varying vec3 vColour;
+
 void main() {
   float radius = length(gl_PointCoord - 0.5);
-  if (radius > 0.5) discard;
-  float spread = radius * (1.0 + vGlow);
-  float alpha = ((1.0 - smoothstep(0.2, 0.42, spread)) + exp(-spread * spread * 6.0) * vGlow * 0.5) * vAlpha;
-  if (alpha < 0.004) discard;
-  gl_FragColor = vec4(vColour, alpha);
-}
-`;
-
-/** Loose dust through the whole room. */
-export const dustVertexShader = /* glsl */ `
-uniform float uTime;
-uniform float uStir;
-uniform float uPixelRatio;
-attribute vec4 aSeed;
-varying float vAlpha;
-void main() {
-  vec3 place = position;
-  vec3 drift = vec3(sin(uTime * 0.12 + aSeed.x * 40.0), cos(uTime * 0.1 + aSeed.y * 40.0), sin(uTime * 0.08 + aSeed.z * 40.0));
-  place += drift * (0.25 + uStir * 0.35);
-  vec4 view = modelViewMatrix * vec4(place, 1.0);
-  gl_Position = projectionMatrix * view;
-  float near = smoothstep(0.6, 2.5, -view.z);
-  vAlpha = near * (0.16 + aSeed.w * aSeed.w * 0.4) * (1.0 + uStir * 0.8) * (0.75 + 0.25 * sin(uTime * 0.7 + aSeed.x * 60.0));
-  gl_PointSize = clamp(uPixelRatio * (1.0 + aSeed.w * aSeed.y * 2.4) * (8.0 / max(0.5, -view.z)), 0.8, 7.0);
-}
-`;
-
-export const dustFragmentShader = /* glsl */ `
-varying float vAlpha;
-void main() {
-  float radius = length(gl_PointCoord - 0.5);
-  float alpha = (1.0 - smoothstep(0.2, 0.48, radius)) * vAlpha;
-  if (alpha < 0.004) discard;
-  gl_FragColor = vec4(0.8, 0.77, 0.9, alpha);
+  /* A crisp grain, a small light on some of them, and an aura that only shows during the tour. */
+  float grain = 1.0 - smoothstep(0.24, 0.3, radius);
+  float spark = (1.0 - smoothstep(0.0, 0.1, radius)) * vGlow * (0.35 + 0.65 * vSettled);
+  float aura = (1.0 - smoothstep(0.0, 0.5, radius)) * vGlow * vTour * 0.9;
+  float core = (1.0 - smoothstep(0.0, 0.28, radius)) * (0.22 + 0.35 * vSettled + vGlow * 0.35);
+  float alpha = (grain + spark * 0.4 + aura * 0.35) * vAlpha;
+  if (alpha < 0.01) discard;
+  vec3 violet = vec3(0.2, 0.0, 1.0) * (0.8 + vTour * 0.7);
+  gl_FragColor = vec4(vColour * (0.9 + core + violet + aura * (0.65 + vTour * 0.6)), min(1.0, alpha));
 }
 `;

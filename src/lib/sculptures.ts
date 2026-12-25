@@ -197,7 +197,7 @@ function envelope() {
 /** A head whose shoulders dissolve. The face gets most of the particles. */
 async function person() {
   const head = await loadHead(5.6);
-  const hidden = findHidden(head, new Vector3(0, 1.2, 0));
+  const hidden = findHidden(head);
   const position = head.getAttribute('position');
   const density = new Float32Array(position.count);
   for (let corner = 0; corner < position.count; corner += 1) {

@@ -52,6 +52,14 @@ export class Soundtrack {
     if (!this.bells) this.bells = window.setInterval(() => this.ringBell(), 1900);
   }
 
+  /** Fades to silence while no sculpture is in view. */
+  rest() {
+    this.fadeOut(this.layer);
+    this.layer = null;
+    window.clearInterval(this.bells);
+    this.bells = 0;
+  }
+
   setMuted(muted: boolean) {
     this.muted = muted;
     if (!this.context || !this.output) return;

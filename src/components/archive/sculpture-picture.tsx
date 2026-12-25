@@ -15,8 +15,8 @@ interface Studio {
   subject: Mesh;
 }
 
-function createStudio(canvas: HTMLCanvasElement): Studio {
-  const renderer = new WebGLRenderer({ canvas, antialias: true });
+function createStudio(): Studio {
+  const renderer = new WebGLRenderer({ antialias: true });
   renderer.setSize(SIZE.width, SIZE.height, false);
   const scene = new Scene();
   scene.background = new Color('#040405');
@@ -34,32 +34,29 @@ function createStudio(canvas: HTMLCanvasElement): Studio {
   return { renderer, scene, camera, subject };
 }
 
-/** A still of the solid sculpture, as if photographed in a dark studio. Drawn once per sculpture. */
+/**
+ * One studio takes every picture. A browser only keeps about 16 of these graphics contexts alive and
+ * shuts down the oldest one beyond that, which would be the room itself.
+ */
+let studio: Studio | undefined;
+
+/** A still of the solid sculpture, as if photographed in a dark studio. */
 export function SculpturePicture({ id, className }: { id: SculptureId; className?: string }) {
   const canvas = useRef<HTMLCanvasElement>(null);
-  const studio = useRef<Studio | null>(null);
 
   useEffect(() => {
-    if (!canvas.current || !hasWebGL()) return;
-    const created = createStudio(canvas.current);
-    studio.current = created;
-    return () => {
-      studio.current = null;
-      (created.subject.material as MeshStandardMaterial).dispose();
-      created.renderer.dispose();
-    };
-  }, []);
-
-  useEffect(() => {
+    if (!hasWebGL()) return;
     let cancelled = false;
     getShape(id)
       .then((shape) => {
-        const current = studio.current;
-        if (cancelled || !current) return;
-        current.subject.geometry = shape;
-        current.renderer.render(current.scene, current.camera);
+        const print = canvas.current?.getContext('2d');
+        if (cancelled || !print) return;
+        studio ??= createStudio();
+        studio.subject.geometry = shape;
+        studio.renderer.render(studio.scene, studio.camera);
+        print.drawImage(studio.renderer.domElement, 0, 0);
       })
-      .catch(() => undefined);
+      .catch((error: unknown) => console.error('A picture could not be drawn', error));
     return () => {
       cancelled = true;
     };

@@ -4,9 +4,6 @@ import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 /** Head scan by Lee Perry-Smith, CC BY 3.0. Credited on the plain text page. */
 const HEAD_URL = '/models/head.glb';
 
-const COLUMNS = 90;
-const ROWS = 60;
-
 /** Loads the scan facing the viewer, centred, at the given height. Triangles do not share corners. */
 export async function loadHead(height: number): Promise<BufferGeometry> {
   const { scene } = await new GLTFLoader().loadAsync(HEAD_URL);
@@ -22,38 +19,69 @@ export async function loadHead(height: number): Promise<BufferGeometry> {
   return head.scale(height / size, height / size, height / size);
 }
 
+const CELLS = 96;
+/** How far behind the outermost surface a triangle may lie and still count as skin, in cells. */
+const TOLERANCE = 1.6;
+/** Corners, middles of the sides and the centre: enough to leave no holes between small triangles. */
+const SAMPLES = [
+  [1, 0, 0], [0, 1, 0], [0, 0, 1], [0.5, 0.5, 0], [0, 0.5, 0.5], [0.5, 0, 0.5], [1 / 3, 1 / 3, 1 / 3],
+] as const;
+
+/** All around the head and from above. Never from below, where the open neck would show the inside. */
+function createViews(): Vector3[] {
+  const views = [new Vector3(0, 1, 0)];
+  for (const height of [-0.25, 0.15, 0.7]) {
+    for (let turn = 0; turn < 10; turn += 1) {
+      const angle = ((turn + height) / 10) * Math.PI * 2;
+      views.push(new Vector3(Math.cos(angle), height, Math.sin(angle)).normalize());
+    }
+  }
+  return views;
+}
+
 /**
- * The scan also models the inside of the mouth and the eye sockets. Looking outwards from the
- * middle of the head, this marks every triangle that sits behind the outer skin.
+ * The scan also models the inside of the mouth and the eye sockets. This looks at the head from many
+ * sides and marks every triangle that can never be seen.
  */
-export function findHidden(head: BufferGeometry, centre: Vector3): Uint8Array {
+export function findHidden(head: BufferGeometry): Uint8Array {
   const position = head.getAttribute('position').array;
   const triangles = position.length / 9;
-  const outer = new Float32Array(COLUMNS * ROWS);
-  const cell = new Uint16Array(triangles);
-  const radius = new Float32Array(triangles);
-  const outwards = new Float32Array(triangles);
-  const a = new Vector3();
-  const b = new Vector3();
-  const c = new Vector3();
-  const middle = new Vector3();
-  for (let triangle = 0; triangle < triangles; triangle += 1) {
-    a.fromArray(position, triangle * 9);
-    b.fromArray(position, triangle * 9 + 3);
-    c.fromArray(position, triangle * 9 + 6);
-    middle.copy(a).add(b).add(c).divideScalar(3).sub(centre);
-    const length = middle.length();
-    middle.divideScalar(length);
-    const column = Math.min(COLUMNS - 1, Math.floor(((Math.atan2(middle.z, middle.x) / Math.PI + 1) / 2) * COLUMNS));
-    const row = Math.min(ROWS - 1, Math.floor(((middle.y + 1) / 2) * ROWS));
-    const index = row * COLUMNS + column;
-    cell[triangle] = index;
-    radius[triangle] = length;
-    outwards[triangle] = b.sub(a).cross(c.sub(a)).normalize().dot(middle);
-    outer[index] = Math.max(outer[index] ?? 0, length);
+  head.computeBoundingSphere();
+  const { center, radius } = head.boundingSphere!;
+  const cell = (radius * 2) / CELLS;
+  const hidden = new Uint8Array(triangles).fill(1);
+  const nearest = new Float32Array(CELLS * CELLS);
+  const corners = [new Vector3(), new Vector3(), new Vector3()] as const;
+  const point = new Vector3();
+  const facing = new Vector3();
+
+  const load = (triangle: number) => corners.forEach((corner, index) => corner.fromArray(position, triangle * 9 + index * 3).sub(center));
+
+  for (const view of createViews()) {
+    const right = new Vector3(view.y > 0.99 ? 1 : 0, view.y > 0.99 ? 0 : 1, 0).cross(view).normalize();
+    const up = view.clone().cross(right);
+    const locate = (at: Vector3) => {
+      const column = Math.min(CELLS - 1, Math.max(0, Math.floor(at.dot(right) / cell + CELLS / 2)));
+      const row = Math.min(CELLS - 1, Math.max(0, Math.floor(at.dot(up) / cell + CELLS / 2)));
+      return row * CELLS + column;
+    };
+    nearest.fill(-Infinity);
+    for (let triangle = 0; triangle < triangles; triangle += 1) {
+      load(triangle);
+      for (const [a, b, c] of SAMPLES) {
+        point.set(0, 0, 0).addScaledVector(corners[0], a).addScaledVector(corners[1], b).addScaledVector(corners[2], c);
+        const at = locate(point);
+        nearest[at] = Math.max(nearest[at] ?? -Infinity, point.dot(view));
+      }
+    }
+    for (let triangle = 0; triangle < triangles; triangle += 1) {
+      if (!hidden[triangle]) continue;
+      load(triangle);
+      point.copy(corners[0]).add(corners[1]).add(corners[2]).divideScalar(3);
+      facing.copy(corners[1]).sub(corners[0]).cross(corners[2].sub(corners[0])).normalize();
+      if (facing.dot(view) < 0.35) continue;
+      if ((nearest[locate(point)] ?? 0) - point.dot(view) < cell * TOLERANCE) hidden[triangle] = 0;
+    }
   }
-  return Uint8Array.from(radius, (length, triangle) => {
-    const gap = (outer[cell[triangle] ?? 0] ?? 0) - length;
-    return gap > 0.28 || (gap > 0.04 && (outwards[triangle] ?? 0) < -0.1) ? 1 : 0;
-  });
+  return hidden;
 }

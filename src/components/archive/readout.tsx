@@ -1,63 +1,92 @@
 'use client';
 
-import { useEffect, useRef, type RefObject } from 'react';
+import { useEffect, useRef } from 'react';
 import { entries } from '@/content/archive';
 import type { Look } from '@/lib/look';
 import styles from './readout.module.css';
 
 const CELLS = 8;
-const TICK_MS = 120;
-const GLITCH_CHANCE = 0.07;
-const NOISE = '#%&/<>*+=~';
+const TICK_MS = 240;
+const NOISE = '0123456789ABCDEF·|/\\<>_-+#$%!?';
 
-const pad = (value: number, length = 2) => String(value).padStart(length, '0');
-const toDegrees = (angle: number) => Math.round((angle * 180) / Math.PI);
+const pad = (value: number) => String(value).padStart(2, '0');
 const scramble = (text: string) =>
-  Array.from(text, (letter) => (Math.random() < 0.4 ? NOISE[Math.floor(Math.random() * NOISE.length)] : letter)).join('');
+  Array.from(text, (letter) => (' ·./'.includes(letter) || Math.random() > 0.4 ? letter : NOISE[Math.floor(Math.random() * NOISE.length)])).join('');
+
+function describePhase(focus: number, adrift: boolean): string {
+  if (adrift) return focus > 0.05 ? 'LEAVING' : 'IDLE';
+  return focus > 0.9 ? 'FOCUSED' : 'APPROACHING';
+}
 
 interface ReadoutProps {
   look: Look;
   index: number;
   /** No sculpture is in view. */
   adrift: boolean;
-  formed: RefObject<number>;
   reducedMotion: boolean;
 }
 
-/** Small labels that show what the room is doing: where the visitor looks and how far the sculpture has gathered. */
-export function Readout({ look, index, adrift, formed, reducedMotion }: ReadoutProps) {
+/** Small labels that show what the room is doing. Now and then one of them glitches. */
+export function Readout({ look, index, adrift, reducedMotion }: ReadoutProps) {
   const list = useRef<HTMLUListElement>(null);
 
   useEffect(() => {
+    let tick = 0;
     let before = look.yaw;
-    const timer = window.setInterval(() => {
-      const cells = list.current?.children;
-      if (!cells) return;
-      const done = formed.current ?? 0;
+    const lines: string[] = [];
+    const show = (cell: number, text: string, glitch = false) => {
+      const element = list.current?.children[cell];
+      if (!(element instanceof HTMLElement)) return;
+      element.textContent = text;
+      element.dataset.text = text;
+      element.dataset.glitch = String(glitch);
+    };
+    const update = () => {
+      tick += 1;
       const speed = Math.abs(look.yaw - before) / (TICK_MS / 1000);
       before = look.yaw;
-      const heading = ((toDegrees(look.yaw) % 360) + 360) % 360;
-      const lines = [
+      [
         'TASAWWUR',
-        adrift ? 'SEARCHING' : done < 0.55 ? 'APPROACHING' : 'FOCUSED',
-        `YAW·${pad(heading, 3)}`,
-        `FORM.${pad(Math.round(done * 100), 3)}`,
+        describePhase(look.focus, adrift),
+        `SIG·${(tick % 4096).toString(16).padStart(3, '0').toUpperCase()}`,
+        `LK.${pad(Math.round(look.focus * 100))}`,
         `Δ${speed.toFixed(2).replace('.', '·')}`,
-        `N·${adrift ? '--' : pad(index + 1)}/${pad(entries.length)}`,
-        `PITCH·${toDegrees(look.pitch)}`,
+        `N·${entries.length}/${entries.length}`,
+        adrift ? '——————' : (entries[index]?.id ?? '').slice(-6).toUpperCase(),
         'SPATIAL',
-      ];
-      const broken = !reducedMotion && Math.random() < GLITCH_CHANCE ? Math.floor(Math.random() * CELLS) : -1;
-      lines.forEach((line, at) => {
-        const cell = cells[at];
-        if (!(cell instanceof HTMLElement)) return;
-        const text = at === broken ? scramble(line) : line;
-        if (cell.textContent !== text) cell.textContent = text;
-        cell.dataset.glitch = String(at === broken);
+      ].forEach((line, cell) => {
+        if (lines[cell] === line) return;
+        lines[cell] = line;
+        show(cell, line);
       });
-    }, TICK_MS);
-    return () => window.clearInterval(timer);
-  }, [look, index, adrift, formed, reducedMotion]);
+    };
+    update();
+    const timer = window.setInterval(update, TICK_MS);
+
+    // Every label glitches in its own time.
+    const timers = new Set<number>();
+    const later = (action: () => void, time: number) => {
+      const id = window.setTimeout(() => {
+        timers.delete(id);
+        action();
+      }, time);
+      timers.add(id);
+    };
+    const glitch = (cell: number) =>
+      later(() => {
+        show(cell, scramble(lines[cell] ?? ''), true);
+        later(() => {
+          show(cell, lines[cell] ?? '');
+          glitch(cell);
+        }, 90 + 70 * Math.random());
+      }, 2400 + 4200 * Math.random());
+    if (!reducedMotion) for (let cell = 0; cell < CELLS; cell += 1) glitch(cell);
+
+    return () => {
+      window.clearInterval(timer);
+      timers.forEach((id) => window.clearTimeout(id));
+    };
+  }, [look, index, adrift, reducedMotion]);
 
   return (
     <ul ref={list} className={styles.readout} aria-hidden="true">

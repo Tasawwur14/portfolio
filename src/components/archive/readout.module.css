@@ -34,11 +34,36 @@
   letter-spacing: 0.28em;
 }
 
+.readout li {
+  position: relative;
+}
+
+/* A glitch splits the label into a red upper and a blue lower half. */
+.readout li::before,
+.readout li::after {
+  position: absolute;
+  padding: inherit;
+  inset: 0;
+  content: attr(data-text);
+  opacity: 0;
+}
+
 .readout li[data-glitch='true'] {
-  text-shadow:
-    -2px 0 #ff3b5c,
-    2px 0 #48d7ff;
-  transform: translateX(-2px);
+  transform: translateX(-1px);
+}
+
+.readout li[data-glitch='true']::before {
+  clip-path: inset(0 0 55%);
+  color: #ff4478;
+  opacity: 0.9;
+  transform: translate(-1.5px, -1px);
+}
+
+.readout li[data-glitch='true']::after {
+  clip-path: inset(55% 0 0);
+  color: #4ad4ff;
+  opacity: 0.9;
+  transform: translate(1.5px, 1px);
 }
 
 @media (max-width: 1000px) {

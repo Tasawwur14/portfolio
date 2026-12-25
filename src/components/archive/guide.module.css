@@ -149,7 +149,16 @@
   font: 13px/1.45 Arial, sans-serif;
 }
 
-.begin {
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 10px;
+  margin-top: 24px;
+}
+
+.begin,
+.move {
   display: flex;
   min-height: var(--control);
   align-items: center;
@@ -157,10 +166,15 @@
   gap: 24px;
   padding: 12px 20px;
   border-radius: 6px;
-  margin: 24px 0 0 auto;
   background: var(--ink-warm);
   color: #05050a;
   font: 13px Arial, sans-serif;
+}
+
+.move {
+  border: 1px solid rgb(234 231 223 / 40%);
+  background: none;
+  color: inherit;
 }
 
 .begin:hover {
@@ -182,7 +196,8 @@
     padding: 14px 12px;
   }
 
-  .begin {
+  .begin,
+  .move {
     width: 100%;
   }
 }

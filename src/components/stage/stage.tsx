@@ -14,6 +14,7 @@ import { FaceControls } from './face-controls';
 import { IntroText } from './intro-text';
 import { FaceIcon, MethodCard, PointerIcon } from './method-card';
 import styles from './stage.module.css';
+import { useLean } from './use-lean';
 import { Wordmark } from './wordmark';
 
 const loadPortrait = () => import('@/components/portrait/portrait');
@@ -38,6 +39,7 @@ export function Stage() {
   const { tracker, status, retry } = useFaceTracker(live);
   const shell = useRef<HTMLElement>(null);
   const choice = useRef<HTMLDivElement>(null);
+  const { lean, follow } = useLean(shell, { paused: panel !== null, reducedMotion });
 
   const showChoice = useCallback(() => setPhase((current) => (current === 'intro' ? 'choice' : current)), []);
 
@@ -91,33 +93,17 @@ export function Stage() {
     };
   }, [phase, reducedMotion]);
 
-  // The wordmark and side labels lean with the pointer.
+  // Whoever skipped the choice, for example on the way back from another page, is asked at the first tap.
+  const onHome = phase === 'hero' && mode === 'classic' && panel === null;
   useEffect(() => {
-    const element = shell.current;
-    if (!element || reducedMotion) return;
-    const position = { x: 0, y: 0 };
-    const apply = () => {
-      element.style.setProperty('--pointer-x', position.x.toFixed(4));
-      element.style.setProperty('--pointer-y', position.y.toFixed(4));
-    };
-    const move = (event: PointerEvent) => {
-      gsap.to(position, {
-        x: (event.clientX / window.innerWidth) * 2 - 1,
-        y: (event.clientY / window.innerHeight) * 2 - 1,
-        duration: 0.9,
-        ease: 'power3.out',
-        overwrite: true,
-        onUpdate: apply,
-      });
-    };
-    window.addEventListener('pointermove', move);
-    return () => {
-      window.removeEventListener('pointermove', move);
-      gsap.killTweensOf(position);
-    };
-  }, [reducedMotion]);
+    if (!onHome) return;
+    window.addEventListener('click', follow);
+    return () => window.removeEventListener('click', follow);
+  }, [onHome, follow]);
 
   const choose = (next: Mode) => {
+    // Facial navigation already asks for the camera. One question at a time.
+    if (next === 'classic') follow();
     setMode(next);
     setPhase('hero');
   };
@@ -126,7 +112,7 @@ export function Stage() {
     <main ref={shell} className={styles.shell} data-phase={phase} data-mode={mode} data-panel={panel ?? undefined}>
       {phase === 'hero' && !inArchive && (
         <div className={styles.portrait}>
-          <Portrait live={live} tracker={tracker} reducedMotion={reducedMotion} />
+          <Portrait live={live} tracker={tracker} lean={lean} reducedMotion={reducedMotion} />
           {mode === 'classic' && !reducedMotion && (
             <p className={styles.gathering} aria-hidden="true">
               Gathering particles…

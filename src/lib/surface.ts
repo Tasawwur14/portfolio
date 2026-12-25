@@ -10,7 +10,7 @@ export function createRandom(seed: number) {
 }
 
 /** How much a triangle attracts particles. Zero keeps it empty. */
-export type Weight = (middle: Vector3, triangle: number) => number;
+export type Weight = (middle: Vector3, triangle: number, facing: Vector3, lowest: number) => number;
 
 /** Spreads random points over a shape without shared corners, evenly unless a weight says otherwise. */
 export function createSampler(geometry: BufferGeometry, random: () => number, weight: Weight = () => 1) {
@@ -28,7 +28,10 @@ export function createSampler(geometry: BufferGeometry, random: () => number, we
     b.fromArray(position, triangle * 9 + 3);
     c.fromArray(position, triangle * 9 + 6);
     middle.copy(a).add(b).add(c).divideScalar(3);
-    sum += (b.sub(a).cross(c.sub(a)).length() / 2) * weight(middle, triangle);
+    const lowest = Math.min(a.y, b.y, c.y);
+    const facing = b.sub(a).cross(c.sub(a));
+    const area = facing.length() / 2;
+    if (area > 0) sum += area * weight(middle, triangle, facing.divideScalar(area * 2), lowest);
     totals[triangle] = sum;
   }
 

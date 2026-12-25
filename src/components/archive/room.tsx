@@ -1,172 +1,178 @@
 'use client';
 
 import { Canvas, useFrame, useThree } from '@react-three/fiber';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type RefObject } from 'react';
 import {
-  AdditiveBlending,
+  BackSide,
   BufferAttribute,
   BufferGeometry,
   Euler,
   MathUtils,
+  Matrix4,
   PerspectiveCamera,
   Quaternion,
   Vector3,
   type Group,
   type ShaderMaterial,
 } from 'three';
-import { LiquidPass } from '@/components/portrait/liquid';
-import { entries, type SculptureId } from '@/content/archive';
+import { LiquidPass, type Slap } from '@/components/portrait/liquid';
+import { entries } from '@/content/archive';
 import { FIELD_OF_VIEW, placeAround, type Direction, type Look } from '@/lib/look';
 import { getCloud } from '@/lib/sculptures';
+import { useRevival } from '@/lib/use-revival';
 import { hasWebGL } from '@/lib/webgl';
-import {
-  dustFragmentShader,
-  dustVertexShader,
-  fogFragmentShader,
-  fogVertexShader,
-  sculptureFragmentShader,
-  sculptureVertexShader,
-} from './room-shaders';
+import { domeFragmentShader, domeVertexShader, sculptureFragmentShader, sculptureVertexShader } from './room-shaders';
+import { getShot, TOUR_SECONDS } from './tour-shots';
 
-export const TOUR_SECONDS = 14;
 export const places = placeAround(entries.length);
 
-const GATHER_SECONDS = 1.9;
-const SCATTER_SECONDS = 0.8;
-/** The last part of gathering is slow. A sculpture that is left behind skips it and bursts at once. */
-const LETS_GO_AT = 0.72;
-const DISTANCE = 8.4;
-/** Neighbours are prepared once the visitor has arrived, so building them never disturbs the turn. */
-const PREPARE_AFTER_MS = 1300;
+const NARROW = 700;
+/** A phone held sideways. The styles use the same limits. */
+const LOW = 500;
+
+/** Whether the text stands below the sculpture instead of beside it. */
+export const isStacked = (width: number, height: number) => width < NARROW && height > LOW;
+/** The sculpture then stands this much higher, as a share of the height. */
+export const STACKED_LIFT = 0.19;
+
+const DISTANCE = 5.6;
+/** The clouds of this many sculptures around the view are drawn. */
+const AROUND = { large: 4, small: 3 } as const;
+const PARTICLES = { large: 105_000, small: 34_000 } as const;
+const RANK_SECONDS = 0.25;
+/** Building a cloud takes a moment, so they are built one by one while the visitor reads the guide. */
+const PAUSE_BETWEEN_CLOUDS_MS = 90;
 
 interface RoomProps {
-  index: number;
   look: Look;
-  /** Only dust is shown until the visitor has closed the guide, and while they look between sculptures. */
-  empty: boolean;
   touring: boolean;
+  /** Changes for every tour, so the next one can start from the beginning. */
+  index: number;
   onTourEnd: () => void;
   /** Called on every frame with the sculpture in view, or null between them. */
   onSight: (index: number | null) => void;
-  /** Called on every frame with how complete the current sculpture is, from 0 to 1. */
-  onFrame: (formed: number) => void;
+  /** The latest blow of the mouse against a side of the screen. */
+  slap: RefObject<Slap | null>;
   reducedMotion: boolean;
 }
 
-function createSeeds(count: number) {
+const wait = (time: number) => new Promise((resolve) => window.setTimeout(resolve, time));
+
+async function buildCloud(index: number, count: number): Promise<BufferGeometry> {
+  const { position, normal } = await getCloud(entries[index]!.id, count);
   const seeds = new Float32Array(count * 4);
-  for (let index = 0; index < seeds.length; index += 1) seeds[index] = Math.random();
-  return new BufferAttribute(seeds, 4);
+  for (let at = 0; at < seeds.length; at += 1) seeds[at] = Math.random();
+  const geometry = new BufferGeometry();
+  geometry.setAttribute('position', new BufferAttribute(position, 3));
+  geometry.setAttribute('normal', new BufferAttribute(normal, 3));
+  geometry.setAttribute('aSeed', new BufferAttribute(seeds, 4));
+  return geometry;
 }
 
-/** Dust on all sides of the visitor. */
-function createDust(count: number) {
-  const position = new Float32Array(count * 3);
-  const speck = new Vector3();
-  for (let index = 0; index < count; index += 1) {
-    speck.randomDirection().multiplyScalar(2 + Math.random() ** 0.7 * 13).toArray(position, index * 3);
-  }
-  const dust = new BufferGeometry();
-  dust.setAttribute('position', new BufferAttribute(position, 3));
-  dust.setAttribute('aSeed', createSeeds(count));
-  return dust;
+/** Builds every sculpture's particles, the closest first. */
+function useClouds(look: Look, count: number) {
+  const [clouds, setClouds] = useState<readonly (BufferGeometry | undefined)[]>([]);
+  useEffect(() => {
+    let cancelled = false;
+    const built: BufferGeometry[] = [];
+    const run = async () => {
+      for (const index of look.rank()) {
+        if (cancelled) return;
+        try {
+          const cloud = await buildCloud(index, count);
+          built.push(cloud);
+          if (cancelled) return cloud.dispose();
+          setClouds((current) => Object.assign([...current], { [index]: cloud }));
+        } catch (error) {
+          console.error('A sculpture could not be built', error);
+        }
+        await wait(PAUSE_BETWEEN_CLOUDS_MS);
+      }
+    };
+    void run();
+    return () => {
+      cancelled = true;
+      built.forEach((cloud) => cloud.dispose());
+    };
+  }, [look, count]);
+  return clouds;
 }
 
-const turnTowards = ({ yaw, pitch }: Direction) => new Quaternion().setFromEuler(new Euler(pitch, -yaw, 0, 'YXZ'));
+const turnTowards = ({ yaw, pitch }: Direction, roll = 0) => new Quaternion().setFromEuler(new Euler(pitch, -yaw, roll, 'YXZ'));
 
 interface FigureProps {
-  id: SculptureId;
-  place: Direction;
-  count: number;
+  index: number;
+  cloud: BufferGeometry;
+  look: Look;
+  /** Holds the sculpture in view, or null. */
+  sight: RefObject<number | null>;
   compact: boolean;
-  /** The visitor is looking at this one. */
-  active: boolean;
-  /** It is close enough to be needed soon. */
-  near: boolean;
-  still: boolean;
-  onFormed: (formed: number) => void;
+  touring: boolean;
   reducedMotion: boolean;
 }
 
 const createFigureUniforms = () => ({
   uTime: { value: 0 },
   uForm: { value: 0 },
+  uLeave: { value: 0 },
+  uWind: { value: 0 },
+  uTour: { value: 0 },
   uMotion: { value: 1 },
-  uPointSize: { value: 2.1 },
   uPixelRatio: { value: 1 },
 });
 
-/** One sculpture. It gathers out of dust when the visitor turns to it and bursts when they leave. */
-function Figure({ id, place, count, compact, active, near, still, onFormed, reducedMotion }: FigureProps) {
-  const [cloud, setCloud] = useState<BufferGeometry | null>(null);
+type FigureUniforms = Record<keyof ReturnType<typeof createFigureUniforms>, { value: number }>;
+
+/** Moves a sculpture towards the state it should be in. */
+function animate(values: FigureUniforms, wanted: number, touring: boolean, step: number, reducedMotion: boolean) {
+  if (reducedMotion) {
+    Object.assign(values.uForm, { value: wanted });
+    Object.assign(values.uMotion, { value: 0 });
+    return;
+  }
+  const approach = (from: number, to: number, speed: number) => from + (to - from) * Math.min(1, speed * step);
+  const before = values.uForm.value;
+  values.uTime.value += step;
+  values.uForm.value = approach(before, wanted, 4.5);
+  // Falling apart quickly throws the particles outwards for a moment.
+  const falling = MathUtils.clamp((before - values.uForm.value) / step / 2.2, 0, 1);
+  values.uLeave.value = approach(values.uLeave.value, falling, 5);
+  values.uWind.value = approach(values.uWind.value, values.uForm.value > 0.85 ? 1 : 0, 1.6);
+  values.uTour.value = approach(values.uTour.value, touring ? 1 : 0, 3.5);
+}
+
+/** One sculpture. It gathers out of a cloud as the visitor turns to it and bursts when they leave. */
+function Figure({ index, cloud, look, sight, compact, touring, reducedMotion }: FigureProps) {
   const [uniforms] = useState(createFigureUniforms);
   const [stand] = useState(() => {
-    const rotation = turnTowards(place);
+    const rotation = turnTowards(places[index] ?? { yaw: 0, pitch: 0 });
     return { rotation, position: new Vector3(0, 0, -DISTANCE).applyQuaternion(rotation) };
   });
   const group = useRef<Group>(null);
   const material = useRef<ShaderMaterial>(null);
-  const form = useRef(0);
-  const sway = useRef(0);
-  const wanted = active || near;
-
-  useEffect(() => {
-    if (!wanted || cloud) return;
-    let cancelled = false;
-    const build = () =>
-      getCloud(id, count)
-        .then(({ position, normal }) => {
-          if (cancelled) return;
-          const geometry = new BufferGeometry();
-          geometry.setAttribute('position', new BufferAttribute(position, 3));
-          geometry.setAttribute('normal', new BufferAttribute(normal, 3));
-          geometry.setAttribute('aSeed', createSeeds(count));
-          setCloud(geometry);
-        })
-        .catch((error: unknown) => console.error('A sculpture could not be built', error));
-    const timer = window.setTimeout(() => void build(), active ? 0 : PREPARE_AFTER_MS);
-    return () => {
-      cancelled = true;
-      window.clearTimeout(timer);
-    };
-  }, [wanted, active, cloud, id, count]);
-
-  useEffect(() => () => cloud?.dispose(), [cloud]);
+  const sway = useRef(index);
 
   useFrame(({ gl }, delta) => {
-    const step = Math.min(delta, 0.05);
-    if (!cloud) {
-      if (active) onFormed(0);
-      return;
-    }
-    if (reducedMotion) form.current = Number(active);
-    else if (active) form.current = Math.min(1, form.current + step / GATHER_SECONDS);
-    else form.current = Math.max(0, Math.min(form.current, LETS_GO_AT) - step / SCATTER_SECONDS);
-    if (active) onFormed(form.current);
-    const values = material.current?.uniforms;
+    const values = material.current?.uniforms as FigureUniforms | undefined;
     if (!group.current || !values) return;
-    group.current.visible = form.current > 0;
-    if (!group.current.visible) return;
-    values.uForm!.value = form.current;
-    values.uPixelRatio!.value = gl.getPixelRatio();
-    values.uMotion!.value = reducedMotion ? 0 : 1;
+    const step = Math.min(delta, 0.05);
+    const inView = sight.current === index;
+    values.uPixelRatio.value = gl.getPixelRatio();
+    animate(values, inView ? look.focus : 0, touring && inView, step, reducedMotion);
     if (reducedMotion) return;
-    values.uTime!.value += step;
-    if (!still) sway.current += step * 0.22;
-    group.current.rotation.y = Math.sin(sway.current) * 0.42;
+    if (!touring) sway.current += step * 0.22;
+    group.current.rotation.y = Math.sin(sway.current) * 0.26;
   });
 
-  if (!cloud) return null;
   return (
     <group position={stand.position} quaternion={stand.rotation}>
-      <group ref={group} scale={compact ? 0.52 : 0.92}>
+      <group ref={group} scale={compact ? 0.56 : 0.95}>
         <points geometry={cloud} frustumCulled={false}>
           <shaderMaterial
             ref={material}
             uniforms={uniforms}
             vertexShader={sculptureVertexShader}
             fragmentShader={sculptureFragmentShader}
-            blending={AdditiveBlending}
             transparent
             depthTest={false}
             depthWrite={false}
@@ -177,115 +183,130 @@ function Figure({ id, place, count, compact, active, near, still, onFormed, redu
   );
 }
 
-/** The tour leaves the visitor's place, circles the sculpture close by and returns. */
-function placeTourCamera(progress: number, stand: Quaternion, position: Vector3, target: Vector3) {
-  const ease = MathUtils.smootherstep(progress, 0, 1);
-  const close = Math.sin(Math.min(1, progress * 1.15) * Math.PI);
-  const distance = DISTANCE - close * 5.1;
-  const turn = ease * Math.PI * 2;
-  const height = Math.sin(progress * Math.PI * 2) * 1.5;
-  position.set(Math.sin(turn) * distance, height, Math.cos(turn) * distance - DISTANCE);
-  target.set(Math.cos(turn) * close * 0.8, height * 0.6, -Math.sin(turn) * close * 0.8 - DISTANCE);
-  position.applyQuaternion(stand);
-  target.applyQuaternion(stand);
-}
-
-const createUniforms = () => ({
-  fog: { uTime: { value: 0 }, uAspect: { value: 1 }, uGlow: { value: 0 }, uLookYaw: { value: 0 }, uLookPitch: { value: 0 } },
-  dust: { uTime: { value: 0 }, uStir: { value: 0 }, uPixelRatio: { value: 1 } },
+const createDomeUniforms = () => ({
+  uTime: { value: 0 },
+  uFocus: { value: 0 },
+  uFocusDirection: { value: new Vector3(0, 0, -1) },
+  uLook: { value: new Vector3(0, 0, -1) },
 });
 
-function Scene({ index, look, empty, touring, onTourEnd, onSight, onFrame, reducedMotion }: RoomProps) {
-  const compact = useThree((three) => three.size.width < 700);
-  const [count] = useState(() => (compact ? 36_000 : 100_000));
-  const [dust] = useState(() => createDust(compact ? 16_000 : 55_000));
-  const [uniforms] = useState(createUniforms);
-  const fogMaterial = useRef<ShaderMaterial>(null);
-  const dustMaterial = useRef<ShaderMaterial>(null);
-  const formed = useRef(0);
+/** The tour leaves the visitor's place, passes two points close to the sculpture and returns. */
+function placeTourCamera(camera: PerspectiveCamera, index: number, seconds: number, home: Quaternion) {
+  const stand = turnTowards(places[index] ?? { yaw: 0, pitch: 0 });
+  const subject = new Vector3(0, 0, -DISTANCE).applyQuaternion(stand);
+  const stops = [
+    { position: new Vector3(), rotation: home },
+    ...getShot(index).stops.map(([right, up, near]) => {
+      const position = new Vector3(right, up, near - 1).multiplyScalar(DISTANCE).applyQuaternion(stand);
+      return { position, rotation: new Quaternion().setFromRotationMatrix(new Matrix4().lookAt(position, subject, camera.up)) };
+    }),
+    { position: new Vector3(), rotation: home },
+  ];
+  const { times } = getShot(index);
+  const leg = seconds < times[1] ? 0 : seconds < times[2] ? 1 : 2;
+  const t = MathUtils.clamp((seconds - times[leg]!) / (times[leg + 1]! - times[leg]!), 0, 1);
+  const eased = t < 0.5 ? 4 * t * t * t : 1 - (2 - 2 * t) ** 3 / 2;
+  camera.position.lerpVectors(stops[leg]!.position, stops[leg + 1]!.position, eased);
+  camera.quaternion.slerpQuaternions(stops[leg]!.rotation, stops[leg + 1]!.rotation, eased);
+}
+
+function Scene({ index, look, touring, onTourEnd, onSight, slap, reducedMotion }: RoomProps) {
+  const stacked = useThree(({ size }) => isStacked(size.width, size.height));
+  const screen = useThree(({ size }) => (Math.min(size.width / NARROW, size.height / LOW) < 1 ? 'small' : 'large'));
+  const [count] = useState<number>(PARTICLES[screen]);
+  const clouds = useClouds(look, count);
+  const [around, setAround] = useState<readonly number[]>(() => look.rank().slice(0, AROUND[screen]));
+  const [uniforms] = useState(createDomeUniforms);
+  const dome = useRef<ShaderMaterial>(null);
+  const sight = useRef<number | null>(null);
   const tour = useRef(0);
-  const lift = useRef(0);
-  const target = useRef(new Vector3());
+  const lift = useRef(stacked ? STACKED_LIFT : 0);
+  const ranked = useRef(0);
 
-  useEffect(() => () => dust.dispose(), [dust]);
-
-  useFrame(({ camera, gl, size }, delta) => {
-    const fog = fogMaterial.current?.uniforms;
-    const specks = dustMaterial.current?.uniforms;
-    if (!fog || !specks || !(camera instanceof PerspectiveCamera)) return;
+  useFrame(({ camera, size }, delta) => {
+    const fog = dome.current?.uniforms;
+    if (!fog || !(camera instanceof PerspectiveCamera)) return;
     const step = Math.min(delta, 0.05);
-
-    onSight(look.advance(step, reducedMotion));
-    if (empty) formed.current = 0;
-    onFrame(formed.current);
-
-    if (!reducedMotion) for (const values of [fog, specks]) values.uTime!.value += step;
-    specks.uPixelRatio!.value = gl.getPixelRatio();
-    // Reduced motion skips every transition and shows the settled room.
     const settle = (from: number, to: number, speed: number) => (reducedMotion ? to : MathUtils.damp(from, to, speed, step));
-    specks.uStir!.value = settle(specks.uStir!.value, formed.current < 0.6 ? 1 : 0, 2.4);
-    fog.uAspect!.value = size.width / size.height;
-    fog.uGlow!.value = settle(fog.uGlow!.value, formed.current, 3);
-    fog.uLookYaw!.value = look.yaw;
-    fog.uLookPitch!.value = look.pitch;
 
-    // On phones the sculpture stands above the text.
-    lift.current = settle(lift.current, compact && !touring ? 0.19 : 0, 3.2);
+    if (!touring) sight.current = look.advance(step, reducedMotion);
+    onSight(sight.current);
+
+    ranked.current += step;
+    if (ranked.current > RANK_SECONDS) {
+      ranked.current = 0;
+      const rank = look.rank();
+      const most = AROUND[screen];
+      // One that has just dropped out stays a little longer, so clouds never flicker at the limit.
+      const next = rank.filter((at, place) => place < most || (place === most && around.includes(at))).sort((a, b) => a - b);
+      if (next.join() !== around.join()) setAround(next);
+    }
+
+    if (!reducedMotion) fog.uTime!.value += step;
+    fog.uFocus!.value = look.focus;
+    if (sight.current !== null) {
+      (fog.uFocusDirection!.value as Vector3).set(0, 0, -1).applyQuaternion(turnTowards(places[sight.current]!));
+    }
+
+    lift.current = settle(lift.current, stacked && !touring ? STACKED_LIFT : 0, 3.2);
     camera.setViewOffset(size.width, size.height, 0, lift.current * size.height, size.width, size.height);
 
+    const home = turnTowards(look, look.roll);
     if (touring) {
-      tour.current = Math.min(1, tour.current + step / TOUR_SECONDS);
-      placeTourCamera(tour.current, turnTowards(places[index] ?? { yaw: 0, pitch: 0 }), camera.position, target.current);
-      camera.lookAt(target.current);
-      if (tour.current >= 1) onTourEnd();
-      return;
+      tour.current += step;
+      placeTourCamera(camera, index, tour.current, home);
+      if (tour.current >= TOUR_SECONDS) onTourEnd();
+    } else {
+      tour.current = 0;
+      // A skipped tour glides back to the middle of the room.
+      const glide = reducedMotion || camera.position.lengthSq() < 0.0004 ? 1 : 1 - Math.exp(-step * 5);
+      camera.position.multiplyScalar(1 - glide);
+      camera.quaternion.slerp(home, glide);
     }
-    tour.current = 0;
-    // A skipped tour glides back to the middle of the room.
-    const glide = reducedMotion ? 1 : 1 - Math.exp(-step * (camera.position.lengthSq() < 0.0004 ? 1000 : 3.4));
-    camera.position.multiplyScalar(1 - glide);
-    camera.quaternion.slerp(turnTowards(look), glide);
+    camera.getWorldDirection(fog.uLook!.value as Vector3);
   });
 
-  const layer = { transparent: true, depthTest: false, depthWrite: false } as const;
   return (
     <>
-      <mesh frustumCulled={false} renderOrder={-1}>
-        <planeGeometry args={[2, 2]} />
-        <shaderMaterial ref={fogMaterial} uniforms={uniforms.fog} vertexShader={fogVertexShader} fragmentShader={fogFragmentShader} depthTest={false} depthWrite={false} />
+      <mesh frustumCulled={false} renderOrder={-1} scale={20}>
+        <sphereGeometry args={[1, 48, 24]} />
+        <shaderMaterial
+          ref={dome}
+          uniforms={uniforms}
+          vertexShader={domeVertexShader}
+          fragmentShader={domeFragmentShader}
+          side={BackSide}
+          depthTest={false}
+          depthWrite={false}
+        />
       </mesh>
-      <points geometry={dust} frustumCulled={false}>
-        <shaderMaterial ref={dustMaterial} uniforms={uniforms.dust} vertexShader={dustVertexShader} fragmentShader={dustFragmentShader} blending={AdditiveBlending} {...layer} />
-      </points>
-      {entries.map(({ id }, at) => {
-        const away = Math.abs(at - index);
+      {around.map((at) => {
+        const cloud = clouds[at];
         return (
-          <Figure
-            key={id}
-            id={id}
-            place={places[at] ?? { yaw: 0, pitch: 0 }}
-            count={count}
-            compact={compact}
-            active={at === index && !empty}
-            near={Math.min(away, entries.length - away) <= 1}
-            still={touring}
-            onFormed={(value) => {
-              formed.current = value;
-            }}
-            reducedMotion={reducedMotion}
-          />
+          cloud && (
+            <Figure key={at} index={at} cloud={cloud} look={look} sight={sight} compact={stacked} touring={touring} reducedMotion={reducedMotion} />
+          )
         );
       })}
-      <LiquidPass enabled={false} glow={0.62} tint="#d9ccff" />
+      <LiquidPass enabled={false} glow={0.45} dark={0.75} slap={slap} />
     </>
   );
 }
 
 /** The 3D room behind the archive's text. The visitor stands in the middle, the sculptures all around. */
 export function Room(props: RoomProps) {
+  const { key, onCreated } = useRevival();
   if (!hasWebGL()) return null;
   return (
-    <Canvas aria-hidden="true" dpr={[1, 1.5]} camera={{ position: [0, 0, 0.01], fov: FIELD_OF_VIEW }} gl={{ antialias: false, powerPreference: 'high-performance' }}>
+    <Canvas
+      key={key}
+      aria-hidden="true"
+      flat
+      dpr={[1, 1.5]}
+      camera={{ position: [0, 0, 0], fov: FIELD_OF_VIEW, near: 0.05, far: 100 }}
+      gl={{ antialias: false, powerPreference: 'high-performance' }}
+      onCreated={onCreated}
+    >
       <Scene {...props} />
     </Canvas>
   );

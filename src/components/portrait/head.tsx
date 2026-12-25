@@ -3,24 +3,25 @@
 import { useFrame, useThree } from '@react-three/fiber';
 import { useEffect, useRef, useState } from 'react';
 import { AdditiveBlending, MathUtils, type BufferGeometry, type Points, type ShaderMaterial } from 'three';
-import { createHeadPoints } from './head-points';
+import type { Lean } from '@/components/stage/use-lean';
+import { createHeadPoints, HEAD_HEIGHT } from './head-points';
 import { headFragmentShader, headVertexShader } from './head-shader';
 
 const REST_YAW = -Math.PI / 10;
 const POINTER_YAW = 0.14;
 const POINTER_TILT = Math.PI / 36;
-/** Height of the point between chin and crown. */
-const MIDDLE = 1.05;
+/** The lean arrives softened already, so the head only smooths it a little more. */
+const FOLLOW = 9;
 
 const createUniforms = () => ({
-  // Starts late enough for the ribbons to have taken shape, also when nothing moves.
-  uTime: { value: 40 },
+  uTime: { value: 0 },
+  uMotion: { value: 1 },
   uReveal: { value: 0 },
-  uPointSize: { value: 2.25 },
+  uPointSize: { value: 1.65 },
   uPixelRatio: { value: 1 },
 });
 
-export function Head({ reducedMotion }: { reducedMotion: boolean }) {
+export function Head({ lean, reducedMotion }: { lean: Lean; reducedMotion: boolean }) {
   const viewport = useThree((state) => state.viewport);
   const compact = useThree((state) => state.size.width < 700);
   const [geometry, setGeometry] = useState<BufferGeometry | null>(null);
@@ -31,7 +32,7 @@ export function Head({ reducedMotion }: { reducedMotion: boolean }) {
   useEffect(() => {
     let cancelled = false;
     let created: BufferGeometry | null = null;
-    createHeadPoints(compact ? 70_000 : 190_000)
+    createHeadPoints(compact ? 58_500 : 175_500)
       .then((result) => {
         if (cancelled) return result.dispose();
         created = result;
@@ -44,12 +45,13 @@ export function Head({ reducedMotion }: { reducedMotion: boolean }) {
     };
   }, [compact]);
 
-  useFrame(({ pointer, gl }, delta) => {
+  useFrame(({ gl }, delta) => {
     const values = material.current?.uniforms;
     const object = points.current;
     if (!values || !object) return;
     const step = Math.min(delta, 0.05);
     values.uPixelRatio!.value = gl.getPixelRatio();
+    values.uMotion!.value = reducedMotion ? 0 : 1;
     if (reducedMotion) {
       values.uReveal!.value = 1;
       object.rotation.set(0, REST_YAW, 0, 'ZYX');
@@ -57,19 +59,18 @@ export function Head({ reducedMotion }: { reducedMotion: boolean }) {
     }
     values.uTime!.value += step;
     values.uReveal!.value = MathUtils.damp(values.uReveal!.value, 1, 1.6, step);
-    object.rotation.y = MathUtils.damp(object.rotation.y, REST_YAW + pointer.x * POINTER_YAW, 4, step);
-    object.rotation.z = MathUtils.damp(object.rotation.z, pointer.y * POINTER_TILT, 4, step);
+    object.rotation.y = MathUtils.damp(object.rotation.y, REST_YAW + lean.x * POINTER_YAW, FOLLOW, step);
+    object.rotation.z = MathUtils.damp(object.rotation.z, -lean.y * POINTER_TILT, FOLLOW, step);
   });
 
   if (!geometry) return null;
-  const scale = Math.min(viewport.height * 0.225, viewport.width * 0.24);
   return (
     <points
       ref={points}
       geometry={geometry}
-      position={[viewport.width * (compact ? -0.03 : -0.055), viewport.height * 0.035 - scale * MIDDLE, 0]}
+      position={[viewport.width * (compact ? -0.2 : -0.115), viewport.height * 0.035, 0]}
       rotation={[0, REST_YAW, 0, 'ZYX']}
-      scale={scale}
+      scale={Math.min((viewport.height * 0.78) / HEAD_HEIGHT, (viewport.width * (compact ? 0.68 : 0.58)) / 2.6)}
       frustumCulled={false}
     >
       <shaderMaterial

@@ -5,6 +5,7 @@
   "scripts": {
     "dev": "next dev -p 3200",
     "build": "next build",
+    "phone": "next build && node scripts/phone.mjs",
     "lint": "eslint .",
     "typecheck": "tsc --noEmit"
   },

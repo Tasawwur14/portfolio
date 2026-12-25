@@ -12,8 +12,8 @@ import {
 } from 'three';
 
 const SIZE = 192;
-/** Longest movement counted in one frame, as a share of the screen. A fast sweep never tears the picture. */
-const LONGEST = 0.05;
+/** Longest movement counted in one frame, as a share of the screen. */
+const LONGEST = 0.06;
 
 const vertexShader = /* glsl */ `
 varying vec2 vUv;
@@ -26,45 +26,46 @@ void main() {
 /* Red and green: where the liquid flows. Blue: how high it stands. Everything calms down by itself. */
 const fragmentShader = /* glsl */ `
 uniform sampler2D uBefore;
-uniform vec2 uFrom;
-uniform vec2 uTo;
+uniform vec2 uPointer;
+uniform vec2 uPush;
 uniform float uAspect;
 uniform float uSeconds;
 varying vec2 vUv;
 
+const float RADIUS = 0.12;
+const float CALM = 2.1;
+
 void main() {
   vec2 texel = vec2(${(1 / SIZE).toFixed(6)});
-  vec2 moving = texture2D(uBefore, vUv).rg;
-  vec2 at = clamp(vUv - moving * uSeconds * 0.3, texel, 1.0 - texel);
+  vec2 flowing = texture2D(uBefore, vUv).rg;
+  vec2 at = clamp(vUv - flowing * uSeconds * 0.12, texel, 1.0 - texel);
   vec3 here = texture2D(uBefore, at).rgb;
   vec3 around = 0.25 * (texture2D(uBefore, at + vec2(texel.x, 0.0)).rgb + texture2D(uBefore, at - vec2(texel.x, 0.0)).rgb
     + texture2D(uBefore, at + vec2(0.0, texel.y)).rgb + texture2D(uBefore, at - vec2(0.0, texel.y)).rgb);
-  vec3 liquid = mix(here, around, 0.2) * vec3(vec2(exp(-uSeconds * 2.3)), exp(-uSeconds * 1.7));
+  vec2 flow = mix(here.rg, around.rg, 0.18) * exp(-uSeconds * CALM);
+  float height = mix(here.b, around.b, 0.22) * exp(-uSeconds * CALM * 0.72);
 
-  /* The pointer draws a stroke, not a row of dots. */
-  vec2 wide = vec2(uAspect, 1.0);
-  vec2 stroke = (uTo - uFrom) * wide;
-  vec2 from = (vUv - uFrom) * wide;
-  float along = clamp(dot(from, stroke) / max(dot(stroke, stroke), 1e-8), 0.0, 1.0);
-  float gap = length(from - stroke * along);
-  float touch = exp(-gap * gap / 0.0062) * min(1.0, length(stroke) * 26.0);
-  liquid.rg += (uTo - uFrom) * touch * 5.0;
-  liquid.b += touch * 0.2 * (1.0 - liquid.b);
-  gl_FragColor = vec4(clamp(liquid, -1.0, 1.0), 1.0);
+  /* The pointer pushes a soft round area along, stirs it a little and lifts it. */
+  vec2 away = (vUv - uPointer) * vec2(uAspect, 1.0);
+  float touch = exp(-dot(away, away) / (RADIUS * RADIUS));
+  float speed = min(1.0, length(uPush) * 28.0);
+  flow += touch * (uPush * 6.0 + vec2(-away.y, away.x) * speed * 0.075);
+  height += touch * speed * 0.24;
+  gl_FragColor = vec4(clamp(flow, -1.0, 1.0), clamp(height, 0.0, 1.0), 1.0);
 }
 `;
 
 const createTarget = () => new WebGLRenderTarget(SIZE, SIZE, { type: HalfFloatType, depthBuffer: false });
 
-/** A thin sheet of liquid, simulated on the graphics card, that the pointer disturbs. */
+/** A thin sheet of liquid, simulated on the graphics card, that the mouse disturbs. */
 export class Ripples {
   private front = createTarget();
   private back = createTarget();
   private readonly material = new ShaderMaterial({
     uniforms: {
       uBefore: { value: null as Texture | null },
-      uFrom: { value: new Vector2() },
-      uTo: { value: new Vector2() },
+      uPointer: { value: new Vector2(-10, -10) },
+      uPush: { value: new Vector2() },
       uAspect: { value: 1 },
       uSeconds: { value: 0 },
     },
@@ -76,8 +77,9 @@ export class Ripples {
   private readonly quad = new Mesh(new PlaneGeometry(2, 2), this.material);
   private readonly scene = new Scene();
   private readonly camera = new OrthographicCamera(-1, 1, 1, -1, 0, 1);
-  private readonly last = new Vector2();
-  private started = false;
+  private readonly pointer = new Vector2(-10, -10);
+  private readonly last = new Vector2(-10, -10);
+  private present = false;
 
   constructor() {
     this.quad.frustumCulled = false;
@@ -88,15 +90,35 @@ export class Ripples {
     return this.front.texture;
   }
 
-  /** Pointer coordinates run from 0 to 1, starting at the bottom left. */
-  update(gl: WebGLRenderer, x: number, y: number, aspect: number, seconds: number) {
+  /** Follows the mouse until the returned function is called. A finger scrolls or taps, so it leaves no trace. */
+  listen(): () => void {
+    const move = (event: PointerEvent) => {
+      if (event.pointerType === 'touch') return;
+      this.pointer.set(event.clientX / window.innerWidth, 1 - event.clientY / window.innerHeight);
+      // Coming back from outside is not a movement.
+      if (!this.present) this.last.copy(this.pointer);
+      this.present = true;
+    };
+    const leave = () => {
+      this.present = false;
+    };
+    const page = document.documentElement;
+    window.addEventListener('pointermove', move, { passive: true });
+    window.addEventListener('blur', leave);
+    page.addEventListener('pointerleave', leave);
+    return () => {
+      window.removeEventListener('pointermove', move);
+      window.removeEventListener('blur', leave);
+      page.removeEventListener('pointerleave', leave);
+    };
+  }
+
+  update(gl: WebGLRenderer, aspect: number, seconds: number) {
     const values = this.material.uniforms;
-    const to = (values.uTo!.value as Vector2).set(x, y);
-    if (!this.started) this.last.copy(to);
-    this.started = true;
-    const step = to.clone().sub(this.last).clampLength(0, LONGEST);
-    (values.uFrom!.value as Vector2).copy(to).sub(step);
-    this.last.copy(to);
+    const push = (values.uPush!.value as Vector2).copy(this.pointer).sub(this.last).clampLength(0, LONGEST);
+    if (!this.present) push.set(0, 0);
+    this.last.copy(this.pointer);
+    (values.uPointer!.value as Vector2).copy(this.pointer);
     values.uBefore!.value = this.front.texture;
     values.uAspect!.value = aspect;
     values.uSeconds!.value = seconds;

@@ -1,0 +1,13 @@
+.grid {
+  position: absolute;
+  display: flex;
+  overflow: hidden;
+  inset: 0;
+  mix-blend-mode: screen;
+  pointer-events: none;
+}
+
+.grid span {
+  flex: 0 0 336px;
+  background: url('/grid.svg') 0 0 / 168px 168px;
+}

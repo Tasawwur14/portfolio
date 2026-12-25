@@ -1,31 +1,51 @@
 import { BufferAttribute, BufferGeometry, MathUtils, Vector3 } from 'three';
 import { findHidden, loadHead } from '@/lib/head-scan';
-import { createRandom, createSampler } from '@/lib/surface';
+import { createRandom, createSampler, type Weight } from '@/lib/surface';
 
-/** Height of the whole scan, neck and shoulders included. */
+/** Height of the finished head from just under the chin to the crown. Everything below assumes it. */
+export const HEAD_HEIGHT = 3.65;
+
+/** Height of the whole scan while it is being cut, shoulders included. */
 const SCAN = 5.6;
 /** The head leans back a little, with the chin forward. */
-const LEAN = 0.27;
+const LEAN = 0.42;
+/** Everything lower than this belongs to the neck and is left out. */
+const CUT = -0.25;
+
 /** Share of particles that leave the skin. */
 const FLYING_SHARE = 0.36;
-/** Threads start at this many places along the outline, spread over its whole height. */
-const LEVELS = 13;
-const THREADS_PER_LEVEL = 8;
-/** Below this the scan is neck, which fades out. */
-const JAW = -0.2;
-const NECK_END = -0.75;
-const TOP = 2.8;
+/** Threads start in this many rows, spread over the height of the head. */
+const ROWS = 12;
+const THREADS_PER_ROW = 8;
 
-const turnToSide = (geometry: BufferGeometry) => geometry.rotateY(Math.PI / 2).rotateZ(LEAN);
-
-/** The front of the face is dense. The skull behind it is only a veil. */
-function importance({ x, y, z }: Vector3): number {
-  const front = MathUtils.smoothstep(x, 0.15, 1.35);
-  const middle = 1 - MathUtils.smoothstep(Math.abs(z), 0.65, 1.3);
-  const features = MathUtils.smoothstep(y, -1.2, -0.5) * (1 - MathUtils.smoothstep(y, 1.3, 2.2) * 0.75);
-  const neck = MathUtils.smoothstep(y, NECK_END, JAW);
-  return (0.13 + 4.6 * front * middle * features) * neck;
+/** Turns the scan to face right, cuts off the neck and puts the rest around the origin. */
+async function prepareHead(): Promise<{ head: BufferGeometry; hidden: Uint8Array; bottom: number }> {
+  const head = (await loadHead(SCAN)).rotateY(Math.PI / 2).rotateZ(LEAN);
+  const hidden = findHidden(head);
+  const position = head.getAttribute('position');
+  const low = new Vector3(Infinity, CUT, Infinity);
+  const high = new Vector3(-Infinity, -Infinity, -Infinity);
+  const corner = new Vector3();
+  for (let index = 0; index < position.count; index += 1) {
+    corner.fromBufferAttribute(position, index);
+    if (corner.y < CUT) continue;
+    low.min(corner);
+    high.max(corner);
+  }
+  const middle = low.clone().add(high).multiplyScalar(0.5);
+  const scale = HEAD_HEIGHT / (high.y - CUT);
+  head.translate(-middle.x, -middle.y, -middle.z).scale(scale, scale, scale);
+  return { head, hidden, bottom: -HEAD_HEIGHT / 2 };
 }
+
+/** The face is dense, and densest along its middle line, which draws a sharp profile. The skull is a veil. */
+const importance = ({ x, y, z }: Vector3, facing: Vector3): number => {
+  const front = MathUtils.smoothstep(x, -0.15, 0.85);
+  const middle = 1 - MathUtils.smoothstep(Math.abs(z), 0.6, 1.25);
+  const features = MathUtils.smoothstep(y, -1.45, -0.85) * (1 - MathUtils.smoothstep(y, 0.85, 1.55));
+  const profile = 1 - MathUtils.smoothstep(Math.abs(facing.z), 0.12, 0.55);
+  return 0.16 + front * middle * features * (6.4 + 5.4 * profile);
+};
 
 interface Thread {
   point: Vector3;
@@ -34,70 +54,69 @@ interface Thread {
   level: number;
 }
 
-/** Picks the places on the outline, as seen by the visitor, where threads of particles leave. */
-function findThreads(sample: (points: Float32Array, normals: Float32Array, offset: number) => void): Thread[] {
+type Sample = (points: Float32Array, normals: Float32Array, offset: number) => void;
+
+/** Picks the places along the outline, as the visitor sees it, where threads of particles leave. */
+function findThreads(sample: Sample): Thread[] {
   const threads: Thread[] = [];
-  const members = new Uint8Array(LEVELS);
+  const members = new Uint8Array(ROWS);
   const point = new Float32Array(3);
   const normal = new Float32Array(3);
-  for (let tries = 0; tries < 60_000 && threads.length < LEVELS * THREADS_PER_LEVEL; tries += 1) {
+  for (let tries = 0; tries < 60_000 && threads.length < ROWS * THREADS_PER_ROW; tries += 1) {
     sample(point, normal, 0);
-    const [, y = 0] = point;
-    const [, , towardsViewer = 0] = normal;
-    if (y < JAW || towardsViewer < 0 || towardsViewer > 0.55) continue;
-    const row = Math.min(LEVELS - 1, Math.floor(((y - JAW) / (TOP - JAW)) * LEVELS));
-    if ((members[row] ?? 0) >= THREADS_PER_LEVEL) continue;
+    const facing = new Vector3().fromArray(normal).normalize();
+    if (facing.z < -0.05 || facing.z > 0.65) continue;
+    const row = MathUtils.clamp(Math.floor(((point[1] ?? 0) / HEAD_HEIGHT + 0.5) * ROWS), 0, ROWS - 1);
+    if ((members[row] ?? 0) >= THREADS_PER_ROW) continue;
     members[row] = (members[row] ?? 0) + 1;
-    threads.push({ point: new Vector3().fromArray(point), normal: new Vector3().fromArray(normal), level: (row + 0.5) / LEVELS });
+    threads.push({ point: new Vector3().fromArray(point), normal: facing, level: (row + 0.5) / ROWS });
   }
   return threads;
 }
 
 /**
- * Scatters fine particles over the head, turned to face right. About a third start on the outline
- * instead and are carried away by the wind, one behind the other, as thin threads.
+ * Scatters fine particles over the head, turned to face right. About a third also know a place on the
+ * outline, where the wind carries them off one behind the other as thin threads.
  */
 export async function createHeadPoints(count: number): Promise<BufferGeometry> {
-  const head = turnToSide(await loadHead(SCAN));
-  const hidden = findHidden(head, new Vector3(0, 1, 0));
+  const { head, hidden, bottom } = await prepareHead();
   const random = createRandom(20261224);
-  const visible = (weight: (middle: Vector3) => number) =>
-    createSampler(head, random, (middle, triangle) => (hidden[triangle] ? 0 : weight(middle)));
-  const onSkin = visible(importance);
-  // Most threads leave from the profile, because that is where most of the skin's particles are.
+  const weight: Weight = (middle, triangle, facing, lowest) => (hidden[triangle] || lowest < bottom ? 0 : importance(middle, facing));
+  const onSkin = createSampler(head, random, weight);
   const threads = findThreads(onSkin);
 
   const position = new Float32Array(count * 3);
   const normal = new Float32Array(count * 3);
-  const seed = new Float32Array(count * 4);
+  const origin = new Float32Array(count * 3);
+  const originNormal = new Float32Array(count * 3);
+  const seed = new Float32Array(count * 3);
   const look = new Float32Array(count * 2);
   for (let index = 0; index < count; index += 1) {
     const at = index * 3;
-    const flies = random() < FLYING_SHARE;
-    const thread = flies ? threads[Math.floor(random() * threads.length)] : undefined;
+    onSkin(position, normal, at);
+    const thread = random() < FLYING_SHARE ? threads[Math.floor(random() * threads.length)] : undefined;
     if (thread) {
       // A hair's width below the skin, so threads seem to come out of it.
-      const depth = 0.02 + random() * 0.03;
-      thread.point.toArray(position, at);
-      thread.normal.toArray(normal, at);
-      for (let axis = 0; axis < 3; axis += 1) {
-        position[at + axis] = (position[at + axis] ?? 0) - (normal[at + axis] ?? 0) * depth + (random() - 0.5) * 0.026;
-      }
-    } else {
-      onSkin(position, normal, at);
+      const depth = 0.02 + random() * 0.035;
+      thread.normal.toArray(originNormal, at);
+      const { point, normal: out } = thread;
+      origin.set([point.x - out.x * depth, point.y - out.y * depth, point.z - out.z * depth], at);
+      for (let axis = 0; axis < 3; axis += 1) origin[at + axis] = (origin[at + axis] ?? 0) + (random() - 0.5) * 0.025;
     }
-    seed.set([random(), thread?.level ?? random(), thread ? 1 : 0, random()], index * 4);
+    seed.set([random(), thread?.level ?? random(), thread ? 1 : 0], at);
     // Mostly dust, some grains, and very few sparks.
     const kind = random();
-    const size = kind < 0.8 ? 0.4 + random() * 0.55 : kind < 0.986 ? 0.95 + random() * 0.75 : 1.8 + random();
-    look.set([size, kind < 0.986 ? 0 : 0.6 + random() * 0.4], index * 2);
+    const size = kind < 0.78 ? 0.38 + random() * 0.55 : kind < 0.985 ? 0.95 + random() * 0.8 : 1.8 + random();
+    look.set([size, kind < 0.985 ? 0.3 * random() ** 8 : 0.9 + random() * 0.4], index * 2);
   }
   head.dispose();
 
   const points = new BufferGeometry();
   points.setAttribute('position', new BufferAttribute(position, 3));
   points.setAttribute('normal', new BufferAttribute(normal, 3));
-  points.setAttribute('aSeed', new BufferAttribute(seed, 4));
+  points.setAttribute('aOrigin', new BufferAttribute(origin, 3));
+  points.setAttribute('aOriginNormal', new BufferAttribute(originNormal, 3));
+  points.setAttribute('aSeed', new BufferAttribute(seed, 3));
   points.setAttribute('aLook', new BufferAttribute(look, 2));
   return points;
 }

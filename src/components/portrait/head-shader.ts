@@ -1,90 +1,98 @@
-/** aSeed: phase, level (0 chin, 1 crown), flies (0 or 1), chance. aLook: size, spark. */
+/** aSeed: phase, level (0 chin, 1 crown), flies (0 or 1). aLook: size, spark. */
 export const headVertexShader = /* glsl */ `
 uniform float uTime;
+uniform float uMotion;
 uniform float uReveal;
 uniform float uPointSize;
 uniform float uPixelRatio;
-attribute vec4 aSeed;
+attribute vec3 aOrigin;
+attribute vec3 aOriginNormal;
+attribute vec3 aSeed;
 attribute vec2 aLook;
 varying float vAlpha;
 varying float vLight;
-varying float vSpark;
+varying float vGlow;
 
 const float TAU = 6.2831853;
 
-float random(float n) { return fract(sin(n * 127.1) * 43758.5453); }
-vec2 heading(float angle) { return vec2(cos(angle), sin(angle)); }
+vec2 turned(vec2 v, float angle) {
+  float c = cos(angle);
+  float s = sin(angle);
+  return vec2(v.x * c - v.y * s, v.x * s + v.y * c);
+}
 
-/* How far a thread has been carried after a share of its life. Slow at the skin, then faster. */
+/* Where the wind has taken a particle after a share of its life. Slow at the skin, then faster. */
 vec3 carry(vec3 start, float level, float age) {
-  float reach = age * mix(1.9, 2.6, level) + age * age * mix(3.4, 4.6, level);
-  /* The breath leaves forwards and up. Everything higher is swept back over the skull. */
-  float breath = smoothstep(0.35, 1.1, start.x) * (1.0 - smoothstep(0.25, 1.05, start.y));
-  float gust = 0.42 * sin(uTime * 0.13 + 1.1) + 0.16 * sin(uTime * 0.071 + level * 1.7);
-  float angle = mix(2.52, 0.95, breath) + gust;
-  vec2 forward = heading(angle);
-  vec2 aside = vec2(-forward.y, forward.x);
+  float reach = (age * 0.3 + age * age * 0.7) * mix(5.2, 9.0, level);
+  float band = level * TAU;
 
-  /* Neighbouring levels bend almost alike, so threads run side by side without tangling. */
-  float phase = level * TAU + uTime * 0.12;
-  float bend = (sin(reach * 1.1 + phase) - sin(phase)) * 0.82 * age;
-  float lift = sin(age * 4.2 + level * TAU) * age * age * 0.6;
+  /* The breath leaves forwards and up. Everything higher is swept back over the skull. */
+  float breath = smoothstep(0.3, 1.0, start.x) * (1.0 - smoothstep(0.0, 0.7, start.y));
+  vec3 wind = normalize(vec3(mix(-1.25, 0.8, breath), mix(0.85, 1.1, breath), 0.08));
+  /* The whole current swings slowly. Neighbouring threads swing almost alike. */
+  wind.xy = turned(wind.xy, (sin(uTime * 0.14) + 0.35 * sin(uTime * 0.07 + band * 0.25)) * 0.38);
+  vec2 aside = vec2(-wind.y, wind.x);
+
+  float phase = band + uTime * 0.13;
+  float curl = (sin(reach * 1.15 + phase) - sin(phase)) * age * 0.9;
   /* Late in its life a thread frays. */
-  float stray = (sin(aSeed.x * 911.0 + level * 40.0) + 0.6 * sin(aSeed.x * 517.0)) * age * age * 0.2;
-  return vec3(forward * reach + aside * (bend + stray) + vec2(0.0, lift), sin(reach * 0.85 + phase) * age * 0.5);
+  float stray = (sin(aSeed.x * 137.7 + band * 9.0) + 0.5 * sin(aSeed.x * 73.3)) * age * age * 0.2;
+
+  vec3 path = wind * reach;
+  path.xy += aside * (curl + stray);
+  path.y += sin(age * 4.0 + band) * age * age * 0.65;
+  path.z += sin(reach * 0.9 + band) * age * 0.5;
+  return path;
 }
 
 void main() {
-  float flies = aSeed.z;
-  vec3 skin = normalize(normal);
-  vec3 place = position;
+  float flies = aSeed.z * uMotion;
+  vec3 skin = normalize(mix(normal, aOriginNormal, flies));
+  float life = fract(aSeed.x + uTime * 0.12 * mix(0.8, 1.4, aSeed.y));
+  float age = life * flies;
+  float phase = aSeed.x * TAU;
 
-  float age = fract(aSeed.x + uTime * 0.034 * mix(0.85, 1.35, aSeed.y));
-  place += (carry(position, aSeed.y, age) + skin * age * 0.2) * flies;
+  vec3 place = mix(position, aOrigin, flies);
+  place += carry(place, aSeed.y, age) + skin * age * 0.19;
 
-  /* Points on the skin wander a little in its plane and never leave it. */
-  vec3 tangent = normalize(cross(skin, abs(skin.y) < 0.9 ? vec3(0.0, 1.0, 0.0) : vec3(1.0, 0.0, 0.0)));
+  /* Points on the skin wander a little in its plane, which keeps the face alive and its shape intact. */
+  vec3 tangent = normalize(cross(skin, abs(skin.z) < 0.9 ? vec3(0.0, 0.0, 1.0) : vec3(0.0, 1.0, 0.0)));
   vec3 bitangent = cross(skin, tangent);
-  float clock = uTime * 0.55;
-  vec3 wander = tangent * sin(clock + aSeed.x * TAU + position.y * 2.1)
-    + bitangent * cos(clock * 0.8 + aSeed.w * TAU + position.x * 2.3);
-  place += wander * 0.011 * (1.0 - flies);
+  float clock = uTime * 0.75;
+  vec3 wander = tangent * sin(clock + phase + position.y * 2.0)
+    + bitangent * cos(clock * 0.83 + phase * 1.7 + position.x * 2.4) * 0.65;
+  place += wander * 0.034 * (1.0 - flies) * uMotion;
+  place += skin * sin(uTime * 0.5 + phase) * 0.005 * uMotion;
 
-  /* The portrait gathers out of a loose cloud when it first appears. */
-  float loose = pow(1.0 - uReveal, 2.0);
-  place += (skin + wander * 0.8) * loose * (0.4 + aSeed.w * 1.6);
-
-  /* Soft light from the front. The outline is bright because the particles stand closer there. */
   vec3 viewNormal = normalize(normalMatrix * skin);
-  float key = max(0.0, dot(viewNormal, normalize(vec3(0.62, 0.48, 0.92))));
-  float rim = pow(1.0 - abs(viewNormal.z), 2.4);
-  float facing = mix(0.03, 1.0, smoothstep(-0.1, 0.22, viewNormal.z));
-  float skinLight = (0.3 + key * 0.62 + rim * 0.16) * facing;
-  float leaving = smoothstep(0.03, 0.2, age) * flies;
-  vLight = mix(skinLight, mix(0.8, 1.2, random(aSeed.y * 9.1)), leaving);
+  float key = max(0.0, dot(viewNormal, normalize(vec3(0.9, 0.8, 1.6))));
+  float rim = pow(1.0 - abs(viewNormal.z), 2.1);
+  /* The far side of the head stays dark, so it never shows through the near side. */
+  float near = mix(0.04, 1.0, smoothstep(-0.12, 0.25, viewNormal.z));
+  vLight = mix((0.35 + key * 0.6 + rim * 0.12) * near, mix(0.8, 1.25, aSeed.y), smoothstep(0.04, 0.22, age));
 
-  float life = smoothstep(0.015, 0.12, age) * (1.0 - smoothstep(0.66, 1.0, age));
-  float grain = random(aSeed.x * 3.7 + aSeed.w);
-  vAlpha = mix(0.72, life * 0.9 * mix(0.28, 1.0, grain), flies) * uReveal;
-  vSpark = aLook.y * smoothstep(0.2, 0.8, vLight);
+  float shown = smoothstep(0.02, 0.14, life) * (1.0 - smoothstep(0.68, 1.0, life));
+  float grain = fract(sin(aSeed.x * 317.2 + aSeed.y * 324.8) * 43758.5);
+  vAlpha = mix(0.44, shown * 0.6 * mix(0.3, 1.0, grain), flies) * uReveal;
+  vGlow = aLook.y * 1.1 * smoothstep(0.18, 0.85, vLight) * mix(0.8, 1.0, flies);
 
   vec4 view = modelViewMatrix * vec4(place, 1.0);
   gl_Position = projectionMatrix * view;
-  gl_PointSize = clamp(uPointSize * uPixelRatio * aLook.x * (1.0 + vSpark * 0.9) * mix(1.0, 0.82, age * flies) * (5.5 / -view.z), 0.7, 18.0);
+  gl_PointSize = clamp(uPointSize * uPixelRatio * aLook.x * (1.0 + vGlow * 0.85) * (5.5 / -view.z) * mix(1.0, 0.8, age), 0.65, 18.0);
 }
 `;
 
 export const headFragmentShader = /* glsl */ `
 varying float vAlpha;
 varying float vLight;
-varying float vSpark;
+varying float vGlow;
 
 void main() {
-  float radius = length(gl_PointCoord - 0.5) * (1.0 + vSpark * 0.9);
-  float core = 1.0 - smoothstep(0.1, 0.38, radius);
-  float halo = exp(-radius * radius * 9.0) * vSpark * 0.3 * (1.0 - smoothstep(0.3, 0.5, length(gl_PointCoord - 0.5)));
+  float radius = length(gl_PointCoord - 0.5) * (1.0 + vGlow * 0.85);
+  float core = 1.0 - smoothstep(0.1, 0.37, radius);
+  float halo = exp(-radius * radius * 4.5) * vGlow * 0.32;
   float alpha = (core + halo) * vAlpha * vLight;
   if (alpha < 0.003) discard;
-  gl_FragColor = vec4(vec3(0.9 + vLight * 0.25 + core * vSpark * 0.4), min(1.0, alpha));
+  gl_FragColor = vec4(vec3(0.88 + vLight * 0.3 + core * vGlow * 0.35), alpha);
 }
 `;

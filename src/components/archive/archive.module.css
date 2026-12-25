@@ -1,5 +1,8 @@
 .archive {
   --bar: max(82px, 10vh);
+  /* Space between the buttons and the right side. */
+  --edge: max(24px, env(safe-area-inset-right));
+  --floor: max(22px, env(safe-area-inset-bottom));
 
   position: fixed;
   z-index: 20;
@@ -22,17 +25,9 @@
 }
 
 .canvas,
-.grid,
 .surface {
   position: absolute;
   inset: 0;
-}
-
-.grid {
-  background: url('/grid.svg') 0 0 / 168px 168px;
-  mix-blend-mode: screen;
-  opacity: 0.42;
-  pointer-events: none;
 }
 
 /* Light falls from above on a sculpture that has formed. */
@@ -42,9 +37,9 @@
   right: -10%;
   left: -10%;
   height: 62%;
-  animation:
-    surface 1.6s 1.5s ease-out backwards,
-    drift 22s ease-in-out infinite alternate;
+  animation: drift 22s ease-in-out infinite alternate;
+  opacity: 0;
+  transition: opacity 1.4s var(--ease-out);
   background: conic-gradient(
     from 158deg at 50% -20%,
     transparent 0deg,
@@ -58,6 +53,10 @@
   mask-image: linear-gradient(#000, transparent);
   mix-blend-mode: screen;
   pointer-events: none;
+}
+
+.archive[data-stage='5'] .rays {
+  opacity: 1;
 }
 
 @keyframes drift {
@@ -83,8 +82,10 @@
 }
 
 @media (hover: hover) and (pointer: fine) {
+  /* Written out, because :is() would make this stronger than the rules for dialogs below. */
   .archive,
-  .archive :is(button, .surface) {
+  .archive button,
+  .archive .surface {
     cursor: none;
   }
 
@@ -126,59 +127,78 @@
   translate: -50% -50%;
 }
 
-/* A dot, two fine rings that close in on a new sculpture, and one that keeps breathing. They turn dark
-   over bright particles. */
+/* Two rings that close in on each other as the sculpture gathers, a dot once it is complete, and a ring
+   that keeps running outwards. They turn dark over bright particles. */
 .reticle {
+  /* Safari cuts off whatever leaves a blended element, so there is room for the outward ring. */
+  width: 210px;
+  height: 210px;
   mix-blend-mode: difference;
 }
 
+.reticle i {
+  width: 96px;
+  height: 96px;
+}
+
 .reticle i:nth-child(1) {
-  width: 7px;
-  height: 7px;
+  border: 1px solid rgb(234 231 223 / 80%);
+  opacity: calc(0.35 + 0.55 * var(--focus, 0));
+  scale: calc(1 - 0.28 * var(--focus, 0));
+  animation: pulse 3.6s var(--ease-in-out) infinite;
+}
+
+.reticle i:nth-child(2) {
+  border: 1px solid rgb(234 231 223 / 90%);
+  opacity: calc(0.15 + 0.75 * var(--focus, 0));
+  scale: calc(0.35 + 0.55 * var(--focus, 0));
+}
+
+.reticle i:nth-child(3) {
+  --arrived: clamp(0, (var(--focus, 0) - 0.75) * 4, 1);
+
+  width: 6px;
+  height: 6px;
   background: var(--ink-warm);
-}
-
-.reticle i:nth-child(2),
-.reticle i:nth-child(3) {
-  width: 69px;
-  height: 69px;
-  border: 1px solid rgb(234 231 223 / 70%);
-  animation: close 1.5s var(--ease-out) backwards;
-}
-
-.reticle i:nth-child(3) {
-  width: 86px;
-  height: 86px;
-  animation-delay: 0.1s;
+  box-shadow: 0 0 12px rgb(234 231 223 / 60%);
+  opacity: var(--arrived);
+  scale: calc(0.4 + 0.8 * var(--arrived));
 }
 
 .reticle i:nth-child(4) {
-  width: 133px;
-  height: 133px;
-  border: 1.5px solid rgb(216 207 188 / 38%);
-  animation: breathe 3.6s ease-out infinite;
+  border: 1px solid rgb(234 231 223 / 40%);
+  animation: scan 2.2s var(--ease-out) infinite;
 }
 
-@keyframes close {
-  from {
-    opacity: 0;
-    transform: scale(2.6);
+.archive[data-stage='5'] .reticle i:nth-child(1) {
+  animation: none;
+}
+
+/* Faster on a complete sculpture. */
+.archive[data-stage='5'] .reticle i:nth-child(4) {
+  border-color: rgb(234 231 223 / 70%);
+  animation-duration: 0.9s;
+}
+
+@keyframes pulse {
+  50% {
+    transform: scale(1.08);
   }
 }
 
-@keyframes breathe {
+@keyframes scan {
   0% {
     opacity: 0;
     transform: scale(0.6);
   }
 
-  30% {
-    opacity: 1;
+  40% {
+    opacity: 0.6;
   }
 
   100% {
     opacity: 0;
-    transform: scale(1.5);
+    transform: scale(2.1);
   }
 }
 
@@ -193,48 +213,41 @@
   pointer-events: none;
 }
 
-/* The number and topics are there at once. The rest rises into place as the sculpture gathers. */
+/* As the sculpture gathers, the number and topics appear first, then the picture, the title word by word,
+   and the text. They leave in the opposite order. --focus and data-stage follow the sculpture. */
 .picture,
-.title span {
-  animation: rise 0.8s 0.35s var(--ease-out) backwards;
-}
-
-.title span:first-child {
-  animation-delay: 0.5s;
-}
-
-.title span:last-child {
-  animation-delay: 0.6s;
-}
-
+.code,
+.tags li,
 .summary {
-  animation: surface 0.9s 0.9s var(--ease-in-out) backwards;
-}
-
-.panel {
   transition:
-    opacity 0.4s ease-out,
-    visibility 0.4s;
+    opacity 0.9s var(--ease-in-out),
+    transform 0.9s var(--ease-out),
+    visibility 0.9s;
 }
 
-.panel[data-waiting='true'] {
-  visibility: hidden;
-}
-
-.panel[data-adrift='true'] {
+.archive:is([data-stage='0'], [data-stage='1']) :is(.code, .tags li),
+.archive:is([data-stage='0'], [data-stage='1'], [data-stage='2']) .picture,
+.archive:is([data-stage='0'], [data-stage='1'], [data-stage='2'], [data-stage='3']) .summary {
   opacity: 0;
   visibility: hidden;
 }
 
-.dock button:disabled {
-  opacity: 0.4;
+.archive:is([data-stage='0'], [data-stage='1'], [data-stage='2']) .picture {
+  transform: translateY(14px);
 }
 
-@keyframes rise {
-  from {
-    opacity: 0;
-    transform: translateY(24px);
-  }
+.archive[data-stage='0'] .panel {
+  opacity: 0;
+  visibility: hidden;
+}
+
+/* A sculpture that is left is gone quickly, and its text with it. */
+.archive:is([data-stage='0'], [data-stage='1'], [data-stage='2'], [data-stage='3']) :is(.picture, .summary) {
+  transition-duration: 0.35s;
+}
+
+.dock button:disabled {
+  opacity: 0.4;
 }
 
 @keyframes surface {
@@ -274,22 +287,34 @@
   white-space: nowrap;
 }
 
-.title span {
+.line {
   display: flex;
   align-items: center;
+  gap: 0.22em;
+}
+
+.word,
+.line:first-child::after {
+  --risen: clamp(0, (var(--focus, 0) - 0.55) * 4 - 0.06 * var(--word, 1), 1);
+
+  opacity: var(--risen);
+  transform: translateY(calc((1 - var(--risen)) * 24px));
+  transition:
+    opacity 0.5s var(--ease-out),
+    transform 0.7s var(--ease-out);
 }
 
 /* A long dash fills what is left of the first line. */
-.title span:first-child::after {
+.line:first-child::after {
   max-width: 0.92em;
   height: 0.04em;
   flex: 1;
-  margin: 0.12em 0 0 0.34em;
+  margin: 0.12em 0 0 0.12em;
   background: currentcolor;
   content: '';
 }
 
-.title span:last-child {
+.line:last-child {
   padding-left: 0.28em;
 }
 
@@ -336,6 +361,25 @@
   line-height: 1.42;
 }
 
+/* The sentences lie on top of each other, so the box always has room for the longest. */
+.sentences {
+  display: grid;
+}
+
+.sentences span {
+  grid-area: 1 / 1;
+  opacity: 0;
+  transform: translateY(6px);
+  transition:
+    opacity 0.7s var(--ease-out),
+    transform 0.7s var(--ease-out);
+}
+
+.sentences span[data-current='true'] {
+  opacity: 1;
+  transform: none;
+}
+
 .summary button {
   min-height: var(--control);
   font-size: 15px;
@@ -355,6 +399,7 @@
 }
 
 .back,
+.motion,
 .fullscreen,
 .sound,
 .dock {
@@ -373,9 +418,10 @@
   font: 13px Arial, sans-serif;
 }
 
+.motion,
 .fullscreen {
   top: max(20px, env(safe-area-inset-top));
-  right: 24px;
+  right: var(--edge);
   display: grid;
   width: var(--control);
   height: var(--control);
@@ -387,9 +433,51 @@
   width: 16px;
 }
 
+.motion {
+  right: calc(var(--edge) + 52px);
+  border-radius: 50%;
+}
+
+.motion svg {
+  width: 20px;
+}
+
+.motion[aria-pressed='true'] {
+  background: var(--ink-warm);
+  color: #05050a;
+}
+
+.archive[data-fill='false'] .motion {
+  right: var(--edge);
+}
+
+/* Tells how moving the phone works, or why it can't. */
+.notice {
+  position: absolute;
+  z-index: 3;
+  top: calc(max(20px, env(safe-area-inset-top)) + 58px);
+  left: 50%;
+  width: max-content;
+  max-width: calc(100vw - 40px);
+  padding: 11px 18px;
+  border: 1px solid rgb(234 231 223 / 16%);
+  border-radius: 18px;
+  background: rgb(9 9 15 / 90%);
+  font: 14px/1.45 Arial, sans-serif;
+  opacity: 0;
+  pointer-events: none;
+  text-align: center;
+  transition: opacity 0.4s;
+  translate: -50%;
+}
+
+.notice[data-shown='true'] {
+  opacity: 1;
+}
+
 .sound {
-  bottom: 22px;
-  left: 22px;
+  bottom: var(--floor);
+  left: max(22px, env(safe-area-inset-left));
   width: var(--control);
   height: var(--control);
   border-radius: 50%;
@@ -437,15 +525,18 @@
   }
 }
 
-.back:hover,
-.fullscreen:hover,
-.sound:hover,
-.dock button:hover {
-  background: rgb(60 58 70 / 90%);
+/* After a tap, touch screens would leave a button lit. */
+@media (hover: hover) {
+  .back:hover,
+  .fullscreen:hover,
+  .sound:hover,
+  .dock button:hover {
+    background: rgb(60 58 70 / 90%);
+  }
 }
 
 .dock {
-  bottom: 22px;
+  bottom: var(--floor);
   left: 50%;
   display: flex;
   height: 52px;
@@ -488,23 +579,33 @@
   background: rgb(234 231 223 / 25%);
 }
 
-/* A reminder of the controls, shown while the visitor is at the dock. */
+/* A reminder of the controls, shown while the mouse is near the dock. */
 .hint {
   position: absolute;
-  bottom: calc(100% + 14px);
+  z-index: 3;
+  bottom: calc(var(--floor) + 66px);
   left: 50%;
-  padding: 9px 20px;
-  border-radius: 18px;
-  background: rgb(36 33 46 / 78%);
+  padding: 10px 20px;
+  border: 1px solid rgb(234 231 223 / 10%);
+  border-radius: 99px;
+  background: rgb(5 5 10 / 45%);
+  backdrop-filter: blur(8px);
   color: var(--ink-soft);
   font: 11px var(--font-mono);
   letter-spacing: 0.12em;
   opacity: 0;
   pointer-events: none;
   text-transform: uppercase;
-  transition: opacity 0.4s;
-  translate: -50%;
+  transition:
+    opacity 0.55s var(--ease-out),
+    translate 0.55s var(--ease-out);
+  translate: -50% 12px;
   white-space: nowrap;
+}
+
+.hint[data-shown='true'] {
+  opacity: 1;
+  translate: -50% 0;
 }
 
 .hint b {
@@ -514,11 +615,6 @@
 .hint i {
   padding: 0 10px;
   font-style: normal;
-}
-
-.dock:hover .hint,
-.dock:focus-within .hint {
-  opacity: 1;
 }
 
 /* The tour closes in from above and below, and clears everything else away. */
@@ -559,7 +655,7 @@
     visibility 0.6s;
 }
 
-.archive[data-touring='true'] :is(.panel, .around, .around *, .reticle, .dock) {
+.archive[data-touring='true'] :is(.panel, .panel *, .around, .around *, .reticle, .dock, .motion) {
   opacity: 0;
   visibility: hidden !important;
 }
@@ -644,11 +740,11 @@
   }
 }
 
-@media (max-width: 700px) {
+@media (max-width: 700px) and (min-height: 501px) {
   .panel {
     top: auto;
     right: 20px;
-    bottom: 96px;
+    bottom: calc(var(--floor) + 70px);
     left: 20px;
     width: auto;
   }
@@ -684,9 +780,30 @@
 
   .sound {
     top: max(20px, env(safe-area-inset-top));
-    right: 76px;
+    right: calc(var(--edge) + 52px);
     bottom: auto;
     left: auto;
+  }
+
+  .motion {
+    right: calc(var(--edge) + 104px);
+  }
+
+  .archive[data-fill='false'] .sound {
+    right: var(--edge);
+  }
+
+  .archive[data-fill='false'] .motion {
+    right: calc(var(--edge) + 52px);
+  }
+
+  .back {
+    left: 16px;
+    padding: 9px 13px;
+  }
+
+  .archive {
+    --edge: 16px;
   }
 
   .tour strong {
@@ -709,6 +826,90 @@
   }
 }
 
+/* A phone held sideways: the text on the left, every control on the right. */
+@media (max-height: 500px) {
+  .archive {
+    --bar: 56px;
+    --floor: max(14px, env(safe-area-inset-bottom));
+  }
+
+  .back,
+  .motion,
+  .fullscreen,
+  .sound {
+    top: max(12px, env(safe-area-inset-top));
+  }
+
+  .sound {
+    right: calc(var(--edge) + 52px);
+    bottom: auto;
+    left: auto;
+  }
+
+  .motion {
+    right: calc(var(--edge) + 104px);
+  }
+
+  .archive[data-fill='false'] .sound {
+    right: var(--edge);
+  }
+
+  .archive[data-fill='false'] .motion {
+    right: calc(var(--edge) + 52px);
+  }
+
+  .dock {
+    right: var(--edge);
+    left: auto;
+    translate: none;
+  }
+
+  .panel {
+    top: 66px;
+    bottom: var(--floor);
+    left: max(24px, env(safe-area-inset-left));
+  }
+
+  .picture,
+  .hint,
+  .summary > div,
+  .tags li:nth-child(n + 3) {
+    display: none;
+  }
+
+  .code {
+    margin: 0 0 8px;
+    font-size: 10px;
+    letter-spacing: 0.04em;
+    white-space: nowrap;
+  }
+
+  .notice {
+    top: 66px;
+    right: var(--edge);
+    left: auto;
+    max-width: 54vw;
+    translate: none;
+  }
+
+  .title {
+    --size: min(48px, 36vw / (var(--letters) * 0.455 + 0.3));
+  }
+
+  .tags {
+    margin: 10px 0;
+  }
+
+  .summary {
+    padding-top: 8px;
+  }
+
+  .summary p {
+    font-size: 15px;
+    line-height: 1.35;
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   .archive,
   .panel *,
@@ -719,7 +920,10 @@
   }
 
   .archive::before,
-  .archive::after {
-    transition: none;
+  .archive::after,
+  .rays,
+  .panel,
+  .panel * {
+    transition: none !important;
   }
 }
